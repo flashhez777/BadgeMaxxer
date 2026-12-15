@@ -31,6 +31,12 @@ class AccountRegistryTests(unittest.TestCase):
 
         self.assertEqual(result, ("flash", ""))
 
+    def test_request_analytics_credential_handles_non_object_json_response(self) -> None:
+        response = io.BytesIO(b"[]")
+        with patch.object(app.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "unexpected account response"):
+                app.request_analytics_credential("placeholder-token", "properties")
+
     def test_one_failed_account_lookup_does_not_abort_account_listing(self) -> None:
         first_token = make_token("100000000000000001")
         second_token = make_token("100000000000000002")
