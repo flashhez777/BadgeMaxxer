@@ -3268,6 +3268,7 @@ def list_accounts(props_b64: str) -> list[dict]:
         tokens.append(token)
     if not slots:
         return []
+
     def lookup(token: str) -> tuple[str, str]:
         try:
             return fetch_account_name(token, props_b64)
