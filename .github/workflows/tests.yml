@@ -12,7 +12,7 @@ permissions:
 jobs:
   python:
     name: Python ${{ matrix.python-version }} checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +31,7 @@ jobs:
 
   streamer:
     name: Streamer JavaScript syntax
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
