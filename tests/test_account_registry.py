@@ -40,11 +40,9 @@ class AccountRegistryTests(unittest.TestCase):
                 raise RuntimeError("simulated malformed API response")
             return "second-account", ""
 
-        with (
-            patch.object(app, "account_slots", return_value=[Path("one.json"), Path("two.json")]),
-            patch.object(app, "read_slot_token", side_effect=[first_token, second_token]),
-            patch.object(app, "fetch_account_name", side_effect=lookup),
-        ):
+        with patch.object(app, "account_slots", return_value=[Path("one.json"), Path("two.json")]), \
+                patch.object(app, "read_slot_token", side_effect=[first_token, second_token]), \
+                patch.object(app, "fetch_account_name", side_effect=lookup):
             accounts = app.list_accounts("properties")
 
         by_id = {account["id"]: account for account in accounts}
