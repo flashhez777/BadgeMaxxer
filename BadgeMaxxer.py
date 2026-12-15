@@ -3246,6 +3246,8 @@ def fetch_account_name(token: str, props_b64: str) -> tuple[str, str]:
         return "", "token rejected" if exc.code == 401 else f"HTTP {exc.code}"
     except Exception:
         return "", "offline"
+    if not isinstance(data, dict):
+        return "", "unexpected Discord response"
     name = str(data.get("username") or "")
     disc = str(data.get("discriminator") or "0")
     if name and disc not in ("0", ""):
@@ -3266,8 +3268,14 @@ def list_accounts(props_b64: str) -> list[dict]:
         tokens.append(token)
     if not slots:
         return []
+    def lookup(token: str) -> tuple[str, str]:
+        try:
+            return fetch_account_name(token, props_b64)
+        except Exception:
+            return "", "lookup failed"
+
     with ThreadPoolExecutor(max_workers=min(8, len(slots))) as pool:
-        names = list(pool.map(lambda t: fetch_account_name(t, props_b64), tokens))
+        names = list(pool.map(lookup, tokens))
     out = [{"path": path, "id": extract_account_snowflake(token), "name": name, "problem": problem}
            for path, token, (name, problem) in zip(slots, tokens, names)]
     out.sort(key=lambda a: (not a["name"], a["name"].lower()))
