@@ -1774,8 +1774,10 @@ def request_analytics_credential(auth_token: str, super_properties_b64: str) -> 
     except OSError as exc:
         raise RuntimeError(f"Could not reach Discord ({getattr(exc, 'reason', exc)}), check the internet connection") from exc
 
+    if not isinstance(parsed, dict):
+        raise RuntimeError("Discord sent an unexpected account response, try again in a few minutes.")
     credential = parsed.get("analytics_token")
-    if not credential:
+    if not isinstance(credential, str) or not credential.strip():
         raise RuntimeError("Discord sent no analytics token, try again in a few minutes.")
     return credential
 
