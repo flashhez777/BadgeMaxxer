@@ -141,12 +141,12 @@ Could not load release checksums, nothing was installed: could not find the late
 
 1. Open https://github.com/ItzMeShadow999/BadgeMaxxer/releases in a browser on the same device. If the page does not load, fix the connection first: try another network, or turn a VPN off (or on).
 2. Run the install command again (see [Installer says HTTP 403](#installer-says-http-403) for the commands).
-3. Still failing although the page loads: name the version yourself. The newest version is at the top of the Releases page, it looks like `v1.4.2`. Replace `v1.4.2` below with it.
+3. Still failing although the page loads: name the version yourself. The newest version is at the top of the Releases page, it looks like `v1.4.3`. Replace `v1.4.3` below with it.
 
    Windows (PowerShell), two commands:
 
    ```powershell
-   $env:BADGEMAXXER_TAG = "v1.4.2"
+   $env:BADGEMAXXER_TAG = "v1.4.3"
    ```
 
    ```powershell
@@ -158,13 +158,13 @@ Could not load release checksums, nothing was installed: could not find the late
    Linux, macOS (Terminal):
 
    ```sh
-   curl -fsSL https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.sh | BADGEMAXXER_TAG=v1.4.2 sh
+   curl -fsSL https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.sh | BADGEMAXXER_TAG=v1.4.3 sh
    ```
 
    Termux: first this line, then the [short lines](#commands-break-on-a-phone):
 
    ```sh
-   export BADGEMAXXER_TAG=v1.4.2
+   export BADGEMAXXER_TAG=v1.4.3
    ```
 
 Name the newest version. An older one can miss files the installer expects, then you get a [checksum error](#installer-checksum-error).
@@ -563,7 +563,7 @@ Other help server messages, all harmless:
 ! support · captcha not solved in time, will try again next start
 ! support · captcha rejected by Discord, join manually: <invite link>
 ! support · join skipped (HTTP 429), will try again next start
-! support · blocked (HTTP 403) <detail>, check your cookie in 'Refresh Credentials & Cookie', will try again next start. Manual: <invite link>
+! support · blocked (HTTP 403) <detail>, check your cookie in 'Manage Accounts > Refresh Credentials & Cookie', will try again next start. Manual: <invite link>
 ```
 
 For `blocked (HTTP 403)` see [Token or cookie rejected](#token-or-cookie-rejected).
@@ -579,8 +579,8 @@ For `blocked (HTTP 403)` see [Token or cookie rejected](#token-or-cookie-rejecte
 followed by the menu **Token rejected** with `Enter a new token now` and `Skip`. Or:
 
 ```text
-✗ auth · Discord refused the account check (HTTP 403), update the cookie or token in 'Refresh Credentials & Cookie'
-✗ batch <n> · [403] Authentication failed, update the token or cookie in 'Refresh Credentials & Cookie'
+✗ auth · Discord refused the account check (HTTP 403), update the cookie or token in 'Manage Accounts > Refresh Credentials & Cookie'
+✗ batch <n> · [403] Authentication failed, update the token or cookie in 'Manage Accounts > Refresh Credentials & Cookie'
 ```
 
 In the Game Time Endpoint run:
@@ -610,8 +610,8 @@ Saved token removed. Run the watcher again to enter a new one.
 **Fix:**
 
 1. Get a fresh token as in the first start of your guide: [Windows](windows.md#first-start), [Linux](linux.md#first-start), [macOS](macos.md#first-start), [Android](android.md#first-start).
-2. At the **Token rejected** menu pick `Enter a new token now` and paste it. Later: main menu > **Refresh Credentials & Cookie** > `Enter a new token`.
-3. For `403`: main menu > **Refresh Credentials & Cookie** > `Keep current token` > `Paste your cookie`. BadgeMaxxer prints the steps to copy the cookie from the `@me` request in your browser.
+2. At the **Token rejected** menu pick `Enter a new token now` and paste it. Later: main menu > **Manage Accounts** > **Refresh Credentials & Cookie** > `Enter a new token`.
+3. For `403`: main menu > **Manage Accounts** > **Refresh Credentials & Cookie** > `Paste your cookie`. BadgeMaxxer prints the steps to copy the cookie from the `@me` request in your browser.
 4. Streamer window: paste the new token there when it asks. If it stopped with code 4004, start Streaming in BadgeMaxxer again after step 2.
 5. Watcher: start it again (Start Watcher) and paste the alt account's new token.
 
@@ -689,7 +689,7 @@ Older versions asked `What are you using Discord on?` and said for Mobile: `Disc
 
 **Why:** Stand-ins start small programs that the Discord desktop app on the same computer sees as games. The Discord app on a phone cannot see other programs. The first entry of the Game Time menu, `Recommended · Stand-ins`, is the recommended way on a computer, not on a phone.
 
-**Fix:** Use the Endpoint run, it needs no Discord app. BadgeMaxxer marks it `might not work` and warns that Discord may not count it, on a phone it is the only way:
+**Fix:** Use the Endpoint run or [Mobile Stand-ins](android.md#mobile-stand-ins), neither needs the Discord app. For the Endpoint run (BadgeMaxxer marks it `might not work` and warns that Discord may not count it):
 
 1. Main menu > **Game Time** > `Endpoint run (0.472h per title, 24h a day, no Discord app needed) · might not work`.
 2. Pick `Manual · run today's batch now`.
@@ -1218,7 +1218,7 @@ node Streamer.js
 **You see** in the streamer window:
 
 ```text
-stream ended, restarting in <n>s
+stream   · restarting in <n>s
 hint     · the stream keeps failing within a minute (<reasons>), check the [ffmpeg] lines above, and that `ffmpeg -version` shows a release (not a build starting with N-)
 ```
 
@@ -1256,7 +1256,7 @@ ledger   · another streamer window may be streaming this account, checking for 
 ledger   · another streamer window is streaming this account, its hours are not counted here
 ```
 
-**Why:** One account can run one streamer. BadgeMaxxer remembers the streamer window it opened for this account and does not open a second one. A second streamer of the same account would fight over the voice channel. Another account (after **Refresh Credentials & Cookie** with its token) may start its own.
+**Why:** One account can run one streamer. BadgeMaxxer remembers the streamer window it opened for this account and does not open a second one. A second streamer of the same account would fight over the voice channel. Another account (after **Manage Accounts** > **Refresh Credentials & Cookie** with its token) may start its own.
 
 **Fix:**
 

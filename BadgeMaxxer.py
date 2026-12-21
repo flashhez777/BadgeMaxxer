@@ -24,6 +24,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import textwrap
 import threading
 import time
 import unicodedata
@@ -87,13 +88,14 @@ STREAMER_SCRIPT = STREAMER_DIR / "Streamer.js"
 STREAMER_STATS = STREAMER_DIR / "streamer_stats.json"
 STREAMER_HANDOFF = STREAMER_DIR / "streamertoken_handoff.json"
 STREAMER_HANDOFF_TTL = 120.0
+STREAMER_HANDOFF_WAIT = 30.0
 STREAMER_PINS = {"@lng2004/discord.js-selfbot-v13": "3.7.2", "@dank074/discord-video-stream": "7.0.0"}
 STREAMER_PACKAGES = tuple(STREAMER_PINS)
 STREAMER_NODE_MIN = (22, 18)
 STREAMER_GLIBC_MIN = (2, 38)
 GAMETIME_DIR = WORKSPACE_DIR / "GameTime"
 GAMETIME_SCRIPT = GAMETIME_DIR / "GameTime.py"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 GITHUB_AUTOFILL_OFF = os.environ.get("BADGEMAXXER_NO_AUTOFILL", "").strip().lower() in ("1", "true", "yes")
 try:
     GITHUB_AUTOFILL_DELAY = max(2.0, float(os.environ.get("BADGEMAXXER_AUTOFILL_DELAY", "6")))
@@ -131,7 +133,7 @@ COOKIE_HELP = (
     "5. Headers > Request Headers > find cookie and copy its whole value.",
     "   Or: right-click the @me request > Copy > Copy as cURL (bash) and paste that, the cookie is picked out for you.",
     "Not in the list? Cloudflare only sets it after a challenge. Try a private window or a fresh network.",
-    "It is tied to your IP and this script's User-Agent, and it expires. Use 'Refresh Credentials & Cookie' in the menu to update it.",
+    "It is tied to your IP and this script's User-Agent, and it expires. Use 'Manage Accounts > Refresh Credentials & Cookie' in the menu to update it.",
 )
 TOKEN_HELP = (
     "Or get your token from the Network tab:",
@@ -146,7 +148,9 @@ DISCORD_LOGIN_URL = "https://discord.com/api/v9/auth/login"
 DISCORD_MFA_URL = "https://discord.com/api/v9/auth/mfa/totp"
 DISCORD_EXPERIMENTS_URL = "https://discord.com/api/v9/experiments"
 BACK_TO_MENU = -1.0
+MANAGE_ACCOUNTS_MENU = "Manage Accounts"
 CREDENTIALS_MENU = "Refresh Credentials & Cookie"
+CREDENTIALS_PATH = f"{MANAGE_ACCOUNTS_MENU} > {CREDENTIALS_MENU}"
 LEVEL_BADGE_IDS = (20, 21, 19, 18)
 TRAY_BADGE_SEC = 1800
 STREAMING_BADGE_ID = 19
@@ -354,9 +358,12 @@ FINGERPRINT_MENU = "Configure Executable Fingerprint"
 EXIT_MENU = "Exit"
 SWITCH_ACCOUNT_MENU = "Switch Account"
 ADD_ACCOUNT_MENU = "Add Another Account"
+FORGET_ACCOUNT_MENU = "Forget Account"
 MENU_ITEM_COLORS = {
+    MANAGE_ACCOUNTS_MENU: "38;2;155;120;255",
     SWITCH_ACCOUNT_MENU: "38;2;155;120;255",
     ADD_ACCOUNT_MENU: "38;2;92;214;130",
+    FORGET_ACCOUNT_MENU: "38;2;255;107;107",
     INSPECT_MENU: "38;2;88;101;242",      
     CREDENTIALS_MENU: "38;2;255;159;67",  
     FINGERPRINT_MENU: "38;2;46;196;182",  
@@ -1070,7 +1077,8 @@ def open_tab_posix(argv: list[str], cwd: str, title: str) -> tuple[subprocess.Po
     if not path:
         return None
     try:
-        proc = subprocess.Popen([path, *tab[1:], *argv], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen([path, *tab[1:], *argv], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
         code = proc.wait(timeout=3)
     except OSError:
         return None
@@ -1090,7 +1098,8 @@ def open_terminal_posix(terminal: list[str], cmd: list[str], cwd: str, title: st
         raise OSError("tmux could not open a new window")
     if terminal == MACOS_TERMINAL:
         return open_terminal_macos(cmd, cwd, extra_env), "a new Terminal window"
-    window = subprocess.Popen(terminal + argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    window = subprocess.Popen(terminal + argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              start_new_session=True)
     return PosixWatcherProcess(window, cmd), "a new window"
 
 
@@ -1634,6 +1643,35 @@ def run_with_loader(label: str, cmd: list[str], *, cwd: str | None = None, timeo
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout=output, stderr="")
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_HANG_FALLBACK = 13
+
+
+def _visible_len(text: str) -> int:
+    return len(_ANSI_RE.sub("", text))
+
+
+def hang_wrap(head: str, text: str, color: str, reset: str, extra: int = 0) -> str:
+    cols = shutil.get_terminal_size((120, 30)).columns
+    hang = _visible_len(head)
+    out: list[str] = []
+    if hang > cols // 2:
+        out.append(head.rstrip())
+        head = ""
+        hang = _HANG_FALLBACK
+    hang += extra
+    room = max(20, cols - 1 - hang)
+    pieces: list[str] = []
+    for chunk in str(text).split("\n"):
+        pieces.extend(textwrap.wrap(chunk, width=room, break_long_words=False,
+                                    break_on_hyphens=False) or [""])
+    pad = " " * hang
+    for i, piece in enumerate(pieces):
+        lead = head if (i == 0 and head) else pad
+        out.append(f"{lead}{color}{piece}{reset}")
+    return "\n".join(out)
+
+
 class TerminalInterface:
     COLOR_ALERT = "\x1b[91m"
     COLOR_PRIMARY = "\x1b[38;2;237;203;64m"
@@ -1666,10 +1704,11 @@ class TerminalInterface:
         return f"{self.COLOR_MUTED}{time.strftime('%H:%M:%S')}{self.COLOR_RESET}"
 
     def write_status(self, symbol: str, target: str, message: str, color: str, delay: float = 0.0) -> None:
-        line = (f"  {self._render_timestamp()} {symbol} {self.COLOR_TEXT}{target}{self.COLOR_RESET} "
-                f"{self.COLOR_MUTED}·{self.COLOR_RESET} {color}{message}{self.COLOR_RESET}")
+        head = (f"  {self._render_timestamp()} {symbol} {self.COLOR_TEXT}{target}{self.COLOR_RESET} "
+                f"{self.COLOR_MUTED}·{self.COLOR_RESET} ")
+        line = hang_wrap(head, message, color, self.COLOR_RESET)
         if delay and sys.stdout.isatty():
-            for token in re.findall(r"\x1b\[[0-9;]*m|.", line):
+            for token in re.findall(r"\x1b\[[0-9;]*m|.", line, re.S):
                 sys.stdout.write(token)
                 if token[0] != "\x1b" and delay:
                     sys.stdout.flush()
@@ -1694,7 +1733,8 @@ class TerminalInterface:
         self.write_status(f"{self.COLOR_ALERT}✗{self.COLOR_RESET}", target, message, self.COLOR_ALERT)
 
     def log(self, message: str) -> None:
-        print(f"  {self._render_timestamp()} {self.COLOR_MUTED}·{self.COLOR_RESET} {self.COLOR_TEXT}{message}{self.COLOR_RESET}")
+        head = f"  {self._render_timestamp()} {self.COLOR_MUTED}·{self.COLOR_RESET} "
+        print(hang_wrap(head, message, self.COLOR_TEXT, self.COLOR_RESET))
 
     def separator(self) -> None:
         print(f"  {self.COLOR_MUTED}{self.DIVIDER}{self.COLOR_RESET}")
@@ -1716,17 +1756,25 @@ def print_cookie_help(T: "TerminalInterface", lines: "tuple[str, ...] | None" = 
     def paint(m: "re.Match[str]") -> str:
         return f"{CYAN if m.lastgroup == 'url' else GREEN}{m.group(0)}{TXT}"
 
+    cols = shutil.get_terminal_size((120, 30)).columns
     for i, line in enumerate(lines or COOKIE_HELP):
-        ts = T._render_timestamp()
+        head = f"  {T._render_timestamp()} "
         if i == 0:
-            print(f"  {ts} {GOLD_C}\x1b[1m{line}{R}")
+            print(hang_wrap(head, line, f"{GOLD_C}\x1b[1m", R))
         elif line.startswith(("Not in the list", "It is tied", "Never share")):
-            print(f"  {ts} {YEL}{line}{R}")
+            print(hang_wrap(head, line, YEL, R))
         else:
-            body = _HELP_TOKENS.sub(paint, line)
-            if line[:2] in ("1.", "2.", "3.", "4.", "5."):
-                body = f"{GOLD_C}{line[:2]}{TXT}{body[2:]}"
-            print(f"  {ts} {TXT}{body}{R}")
+            numbered = line[:2] in ("1.", "2.", "3.", "4.", "5.")
+            extra = 3 if numbered else 0
+            room = max(20, cols - 1 - _visible_len(head) - extra)
+            pieces = textwrap.wrap(line, width=room, break_long_words=False,
+                                   break_on_hyphens=False) or [""]
+            for n, piece in enumerate(pieces):
+                body = _HELP_TOKENS.sub(paint, piece)
+                if n == 0 and numbered:
+                    body = f"{GOLD_C}{piece[:2]}{TXT}{body[2:]}"
+                lead = head if n == 0 else " " * (_visible_len(head) + extra)
+                print(f"{lead}{TXT}{body}{R}")
 
 
 _COOKIE_IN_PASTE = re.compile(
@@ -1947,7 +1995,7 @@ def request_analytics_credential(auth_token: str, super_properties_b64: str) -> 
         if exc.code == 401:
             raise TokenRejected("Discord rejected the account token (HTTP 401). It is incomplete or Discord reset it "
                                 "(logout, password change), a fresh token is needed.") from exc
-        raise RuntimeError(f"Discord refused the account check (HTTP {exc.code}), update the cookie or token in '{CREDENTIALS_MENU}'") from exc
+        raise RuntimeError(f"Discord refused the account check (HTTP {exc.code}), update the cookie or token in '{CREDENTIALS_PATH}'") from exc
     except OSError as exc:
         raise RuntimeError(f"Could not reach Discord ({getattr(exc, 'reason', exc)}), check the internet connection") from exc
 
@@ -2050,7 +2098,7 @@ def _login_error_text(status: int, body: dict) -> str:
         return f"Rate limited by Discord, wait {wait}s and try again." if wait else "Rate limited by Discord, wait a bit and try again."
     if status == 403 and not text:
         return (f"Discord blocked the request (HTTP 403, Cloudflare). Paste a cookie with cf_clearance in "
-                f"'{CREDENTIALS_MENU}' or use a private window or fresh network, then try again.")
+                f"'{CREDENTIALS_PATH}' or use a private window or fresh network, then try again.")
     if not text:
         return f"Discord refused the login (HTTP {status})."
     if "verif" in text.lower():
@@ -2246,7 +2294,7 @@ def join_support_server(state: AccountSessionState, super_props: str, terminal) 
     elif "captcha_key" in body:
         terminal.warning("support", f"captcha rejected by Discord, join manually: {SUPPORT_INVITE_URL}")
     elif status == 403:
-        terminal.warning("support", f"blocked (HTTP {status}) {detail}, check your cookie in '{CREDENTIALS_MENU}', will try again next start. Manual: {SUPPORT_INVITE_URL}")
+        terminal.warning("support", f"blocked (HTTP {status}) {detail}, check your cookie in '{CREDENTIALS_PATH}', will try again next start. Manual: {SUPPORT_INVITE_URL}")
     else:
         terminal.warning("support", f"could not join (HTTP {status}) {detail}, join manually: {SUPPORT_INVITE_URL}")
 
@@ -2378,6 +2426,8 @@ def load_game_catalog() -> list[DetectableTitle]:
 
 
 def is_native_termux() -> bool:
+    if sys.platform != "android" and os.path.exists("/etc/debian_version"):
+        return False
     return (sys.platform == "android" or bool(os.environ.get("TERMUX_VERSION"))
             or "com.termux" in os.environ.get("PREFIX", ""))
 
@@ -2555,7 +2605,7 @@ class IngestionPipeline:
             elif http_status in (401, 403):
                 self.terminal.failure(
                     f"batch {batch_index}",
-                    f"[{http_status}] Authentication failed, update the token or cookie in '{CREDENTIALS_MENU}'"
+                    f"[{http_status}] Authentication failed, update the token or cookie in '{CREDENTIALS_PATH}'"
                 )
                 return processed_successfully
             else:
@@ -2628,7 +2678,8 @@ class Console:
         return f"{self.GREY}{time.strftime('%H:%M:%S')}{self.RESET}"
 
     def _line(self, glyph: str, target: str, detail: str, color: str) -> None:
-        print(f"  {self._stamp()} {glyph} {self.WHITE}{target}{self.RESET} {self.GREY}·{self.RESET} {color}{detail}{self.RESET}")
+        head = f"  {self._stamp()} {glyph} {self.WHITE}{target}{self.RESET} {self.GREY}·{self.RESET} "
+        print(hang_wrap(head, detail, color, self.RESET))
 
     def ok(self, target: str, detail: str) -> None:
         self._line(f"{self.GREEN}✓{self.RESET}", target, detail, self.GREEN)
@@ -2640,7 +2691,8 @@ class Console:
         self._line(f"{self.RED}✗{self.RESET}", target, detail, self.RED)
 
     def info(self, detail: str) -> None:
-        print(f"  {self._stamp()} {self.GREY}·{self.RESET} {self.WHITE}{detail}{self.RESET}")
+        head = f"  {self._stamp()} {self.GREY}·{self.RESET} "
+        print(hang_wrap(head, detail, self.WHITE, self.RESET))
 
 
 STAR_REPO = "ItzMeShadow999/BadgeMaxxer"
@@ -3320,6 +3372,12 @@ def github_device_login(T: "TerminalInterface") -> str:
     if can_open_browser():
         if not GITHUB_AUTOFILL_OFF:
             auto = arrow_menu("Auto-type the code", ["Yes (I am logged in to GitHub in my browser)", "No (I will paste it)"]) == 0
+        if auto and importlib.util.find_spec("pyautogui") is None:
+            if _install_package("pyautogui"):
+                importlib.invalidate_caches()
+            else:
+                T.warning("github", "could not install pyautogui, paste the code yourself")
+                auto = False
         try:
             opened = webbrowser.open(url)
         except Exception:
@@ -3394,6 +3452,7 @@ def check_follow(token: str) -> tuple[bool | None, str, int]:
     return None, login, st
 
 
+FORCE_TOP_SEC = 0 if os.environ.get("BADGEMAXXER_NO_FORCETOP") == "1" else 180
 DISCORD_RPC_APP_ID = os.environ.get("BADGEMAXXER_RPC_APP_ID", "1577634841107767296")
 
 
@@ -3405,7 +3464,25 @@ class DiscordPresence:
     def __init__(self, app_id: str, account: Any) -> None:
         self.app_id, self.account, self.conn, self.start = app_id, account, None, int(time.time())
         self.user, self.retry_at = "", 0.0
+        self.last: dict | None = None
+        self.lock = threading.RLock()
+        self.bumper: threading.Thread | None = None
         atexit.register(self.close)
+
+    def _force_top(self) -> None:
+        # ForceTopShow: clear and set again so this is the newest activity, discord lists the newest first
+        while True:
+            time.sleep(FORCE_TOP_SEC)
+            with self.lock:
+                if self.conn is None or self.last is None:
+                    continue
+                try:
+                    self.conn.write(self._activity(None))
+                    time.sleep(1.5)
+                    if self.conn is not None and self.last is not None:
+                        self.conn.write(self._activity(self.last))
+                except OSError:
+                    self.close()
 
     @staticmethod
     def _frame(op: int, payload: dict) -> bytes:
@@ -3474,18 +3551,24 @@ class DiscordPresence:
                                 {"label": "Join Server", "url": "https://discord.gg/6mvHyxbPvk"}]}
         if small_image:
             activity["assets"] = {"small_image": small_image, "small_text": small_text}
-        for _ in range(2):
-            try:
-                if self.conn is None and not self._connect():
-                    self.retry_at = time.monotonic() + 60
+        with self.lock:
+            for _ in range(2):
+                try:
+                    if self.conn is None and not self._connect():
+                        self.retry_at = time.monotonic() + 60
+                        return
+                    self.conn.write(self._activity(activity))
+                    self.last = activity
+                    if self.bumper is None and FORCE_TOP_SEC:
+                        self.bumper = threading.Thread(target=self._force_top, name="presence-top", daemon=True)
+                        self.bumper.start()
                     return
-                self.conn.write(self._activity(activity))
-                return
-            except OSError:
-                self.close()
+                except OSError:
+                    self.close()
 
     def close(self) -> None:
         conn, self.conn = self.conn, None
+        self.last = None
         if conn:
             steps = (lambda: conn.write(self._activity(None)), conn.close) if self.user == self.account() else (conn.close,)
             for step in steps:
@@ -3585,6 +3668,17 @@ def list_accounts(props_b64: str) -> list[dict]:
 
 def account_title(acc: dict) -> str:
     return acc["name"] or (f"ID {acc['id']}" if acc["id"] else "unknown account")
+
+
+def server_mode_accounts() -> set[str]:
+    try:
+        data = json.loads((WORKSPACE_DIR / "Server" / "server.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    accounts = data.get("accounts") if isinstance(data, dict) else None
+    if not isinstance(accounts, list):
+        return set()
+    return {str(a["id"]) for a in accounts if isinstance(a, dict) and a.get("id")}
 
 
 class ApplicationController:
@@ -3709,7 +3803,7 @@ class ApplicationController:
             self._synchronize_or_ask_token()
         except Exception as exc:
             T.failure("auth", str(exc))
-            T.warning("auth", f"Opening the menu anyway, use '{CREDENTIALS_MENU}' to fix your token or cookie.")
+            T.warning("auth", f"Opening the menu anyway, use '{CREDENTIALS_PATH}' to fix your token or cookie.")
             self._pause("continue")
         else:
             T.success("auth", "Ingestion pipeline initialized")
@@ -3803,6 +3897,25 @@ class ApplicationController:
         self._remember_account()
         return True
 
+    def manage_accounts(self) -> None:
+        T = self.terminal
+        actions = {
+            SWITCH_ACCOUNT_MENU: self.switch_account,
+            ADD_ACCOUNT_MENU: self.add_account,
+            FORGET_ACCOUNT_MENU: self.forget_account,
+            CREDENTIALS_MENU: self._reconfigure_credentials,
+            FINGERPRINT_MENU: self.configure_executable_fingerprint,
+        }
+        options = [*actions, "Back to Main menu"]
+        T.display_header()
+        T.log(self._account_summary())
+        print()
+        choice = arrow_menu(MANAGE_ACCOUNTS_MENU, options)
+        print()
+        if choice is None or choice == len(options) - 1:
+            return
+        actions[options[choice]]()
+
     def switch_account(self) -> None:
         T = self.terminal
         T.display_header()
@@ -3867,6 +3980,94 @@ class ApplicationController:
         if self._swap_to(target):
             T.success("account", f"Switched to {title}")
             time.sleep(1)
+        else:
+            self._pause()
+
+    def forget_account(self) -> None:
+        global STATE_STORAGE_PATH
+        T = self.terminal
+        T.display_header()
+        T.log(f"{T.COLOR_PRIMARY}{FORGET_ACCOUNT_MENU}{T.COLOR_RESET}")
+        T.log(f"{T.COLOR_MUTED}Removes the chosen saved account, its stored token/secrets, and its mobile Stand-in state.{T.COLOR_RESET}")
+        T.log("checking your accounts...")
+        accounts = list_accounts(self._account_props())
+        if not accounts:
+            T.warning("account", "No saved accounts found.")
+            self._pause()
+            return
+        here = extract_account_snowflake(self.state.token)
+        start = next((i for i, a in enumerate(accounts) if a["id"] == here), 0)
+        print()
+        pick = self._account_menu("Forget which account?", accounts, start=start)
+        print()
+        if pick is None:
+            return
+        acc = accounts[pick]
+        title = account_title(acc)
+        if acc["id"] and acc["id"] in server_mode_accounts():
+            T.warning("account", f"the server mode streams with {title}, remove it there first: badgemaxxer remove-account {acc['id']}")
+            self._pause()
+            return
+        if arrow_menu(f"Forget {title}?", ["No, keep it", f"Yes, forget {title}"]) != 1:
+            return
+        print()
+        sid = acc["id"]
+        gh_user, gh_token = self.state.github_user, self.state.github_token
+        matching_slots = [p for p in account_slots() if extract_account_snowflake(read_slot_token(p)) == sid]
+        if acc["path"] not in matching_slots:
+            matching_slots.append(acc["path"])
+        was_current = bool(here and sid == here) or STATE_STORAGE_PATH in matching_slots
+
+        for path in matching_slots:
+            slot = "" if path == PRIMARY_STATE_PATH else path.stem
+            for key in SECRET_FIELDS:
+                if key == "github_token" and was_current and len(accounts) == 1:
+                    continue
+                secret_store.discard(key, slot)
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+        if sid:
+            mobile_state = GAMETIME_DIR / f"gametime_mobile_{sid}.json"
+            try:
+                mobile_state.unlink()
+            except OSError:
+                pass
+            if read_last_account() == sid:
+                try:
+                    LAST_ACCOUNT_FILE.unlink()
+                except OSError:
+                    pass
+
+        T.success("account", f"Forgot {title}")
+        if not was_current:
+            self._pause()
+            return
+
+        remaining = [p for p in account_slots() if p not in matching_slots and read_slot_token(p)]
+        if remaining:
+            self._activate_slot(remaining[0])
+            if gh_token and not self.state.github_token:
+                self.state.github_user, self.state.github_token = gh_user, gh_token
+                self.state.persist()
+            self._connect_account()
+            self._remember_account()
+            T.success("account", f"Now using {self.account_name or 'next saved account'}")
+            time.sleep(1)
+            return
+
+        STATE_STORAGE_PATH = PRIMARY_STATE_PATH
+        self.state = AccountSessionState(github_user=gh_user, github_token=gh_token)
+        self.game_time = None
+        self.account_name = ""
+        if gh_token:
+            self.state.persist()
+        T.warning("account", "No saved accounts left, log in to add one.")
+        if self._prepare_account(startup=False):
+            self._connect_account()
+            self._remember_account()
         else:
             self._pause()
 
@@ -3957,7 +4158,7 @@ class ApplicationController:
                 self.state.cookie = base
                 self.state.persist()
                 T.success("cookie", "Base cookies fetched and saved (no cf_clearance)")
-                T.log(f"If Discord blocks requests later (403), use '{CREDENTIALS_MENU}' > Paste your cookie, with the cookie from the @me request.")
+                T.log(f"If Discord blocks requests later (403), use '{CREDENTIALS_PATH} > Paste your cookie', with the cookie from the @me request.")
             else:
                 T.failure("cookie", "Could not fetch cookies, choose 'Paste your cookie' instead.")
         elif choice == 1:
@@ -3976,14 +4177,18 @@ class ApplicationController:
 
     def _reconfigure_credentials(self) -> None:
         T = self.terminal
+        options = ["Refresh with the current token and cookie", "Enter a new token", "Auto fetch cookies", "Paste your cookie", "Back"]
+        sel = arrow_menu(CREDENTIALS_MENU, options)
+        if sel is None or sel == len(options) - 1:
+            return
+        print()
         old_id = extract_account_snowflake(self.state.token)
-        if arrow_menu("Token", ["Keep current token", "Enter a new token"]) == 1:
+        if sel == 1:
             self._prompt_account_token()
             if self.state.fingerprint and extract_account_snowflake(self.state.token) != old_id:
-                T.warning("fingerprint", "This token is another account, run 'Configure Executable Fingerprint' again.")
-        sel = arrow_menu("Cookie", ["Keep current cookie", "Auto fetch cookies", "Paste your cookie"])
-        if sel in (1, 2):
-            self._choose_cookie(sel - 1)
+                T.warning("fingerprint", f"This token is another account, run '{FINGERPRINT_MENU}' again.")
+        elif sel in (2, 3):
+            self._choose_cookie(sel - 2)
 
         T.log("Refreshing analytics token from Discord...")
         try:
@@ -4017,7 +4222,7 @@ class ApplicationController:
 
     def _ensure_runtime_readiness(self) -> bool:
         if not self.state.cookie:
-            self.terminal.failure("cookie", f"Missing cookie. Use '{CREDENTIALS_MENU}' in the menu to configure.")
+            self.terminal.failure("cookie", f"Missing cookie. Use '{CREDENTIALS_PATH}' to configure.")
             return False
         if self.state.requires_refresh:
             try:
@@ -4556,7 +4761,7 @@ class ApplicationController:
                 pass
 
         if not uid:
-            T.failure("profile", f"Could not read the account ID, check the token in '{CREDENTIALS_MENU}' and the internet connection.")
+            T.failure("profile", f"Could not read the account ID, check the token in '{CREDENTIALS_PATH}' and the internet connection.")
             self._pause("continue")
             return
 
@@ -4645,7 +4850,30 @@ class ApplicationController:
             C.info(plan)
             C.info("The stream and its hour totals are handled in the streamer window.")
             C.info("Once it is live, use 'Start Watcher' in the main menu so the alt watches it.")
+            if self._streamer_took_token(proc):
+                C.ok("streamer", "You can close this BadgeMaxxer window now, the stream keeps running in its own window.")
+                C.info("Or press enter to go back to the main menu.")
+            elif proc.poll() is None:
+                C.warn("streamer", "Keep this window open until the streamer window shows 'logged in as', it still needs the token from here.")
         self._pause()
+
+    @staticmethod
+    def _streamer_took_token(proc) -> bool:
+        if not STREAMER_HANDOFF.exists():
+            return True
+        loader = LineLoader()
+        deadline = time.monotonic() + STREAMER_HANDOFF_WAIT
+        try:
+            while time.monotonic() < deadline:
+                if not STREAMER_HANDOFF.exists():
+                    return True
+                if proc.poll() is not None:
+                    return False
+                loader.update("the streamer to take the token", "", prefix="Waiting for ")
+                time.sleep(0.1)
+        finally:
+            loader.clear()
+        return not STREAMER_HANDOFF.exists()
 
     def _ensure_system_deps(self) -> None:
         C = self.stream_console
@@ -4975,6 +5203,14 @@ class ApplicationController:
         self.watcher_proc = self._open_watcher()
         self._pause()
 
+    def _account_summary(self) -> str:
+        T = self.terminal
+        saved = sum(1 for slot in account_slots() if read_slot_token(slot))
+        more = f"{T.COLOR_MUTED} · {saved} saved" if saved > 1 else ""
+        sid = extract_account_snowflake(self.state.token)
+        uid = f" · ID {sid}" if sid and self.account_name != f"ID {sid}" else ""
+        return f"Account: {T.COLOR_PRIMARY}{self.account_name or 'unknown'}{T.COLOR_TEXT}{uid}{more}"
+
     def render_main_menu(self) -> None:
         T = self.terminal
         options = [
@@ -4984,10 +5220,7 @@ class ApplicationController:
             "Streaming",
             "Start Watcher",
             INSPECT_MENU,
-            SWITCH_ACCOUNT_MENU,
-            ADD_ACCOUNT_MENU,
-            CREDENTIALS_MENU,
-            FINGERPRINT_MENU,
+            MANAGE_ACCOUNTS_MENU,
             EXIT_MENU,
         ]
         self.presence = presence = DiscordPresence(DISCORD_RPC_APP_ID, lambda: extract_account_snowflake(self.state.token))
@@ -5001,11 +5234,7 @@ class ApplicationController:
                 presence.set(*STREAMING_PRESENCE)
             else:
                 presence.set("Idling in the main menu")
-            saved = sum(1 for slot in account_slots() if read_slot_token(slot))
-            more = f"{T.COLOR_MUTED} · {saved} saved" if saved > 1 else ""
-            sid = extract_account_snowflake(self.state.token)
-            uid = f" · ID {sid}" if sid and self.account_name != f"ID {sid}" else ""
-            T.log(f"Account: {T.COLOR_PRIMARY}{self.account_name or 'unknown'}{T.COLOR_TEXT}{uid}{more}")
+            T.log(self._account_summary())
             T.log(f"Detectable Titles: {T.COLOR_PRIMARY}{len(self.catalog)}{T.COLOR_TEXT}")
             T.log(f"Cumulative Logged: {T.COLOR_PRIMARY}{self.state.total_games_claimed}{T.COLOR_TEXT} titles · {T.COLOR_PRIMARY}{self.state.total_hours_claimed:,.1f}h{T.COLOR_TEXT} playtime")
             stream_hours, stream_sessions = self._streamer_totals()
@@ -5032,17 +5261,31 @@ class ApplicationController:
                 self.start_watcher()
             elif choice == 5:
                 self.inspect_profile()
-            elif picked == SWITCH_ACCOUNT_MENU:
-                self.switch_account()
-            elif picked == ADD_ACCOUNT_MENU:
-                self.add_account()
-            elif picked == CREDENTIALS_MENU:
-                self._reconfigure_credentials()
-            elif picked == FINGERPRINT_MENU:
-                self.configure_executable_fingerprint()
+            elif picked == MANAGE_ACCOUNTS_MENU:
+                self.manage_accounts()
+
+
+BADGEMAXXER_PID = WORKSPACE_DIR / ".badgemaxxer.pid"
+
+
+def mark_running() -> None:
+    # the streamer shows its own Rich Presence only while this file points to no running BadgeMaxxer
+    try:
+        BADGEMAXXER_PID.write_text(str(os.getpid()))
+    except OSError:
+        return
+
+    def clear() -> None:
+        try:
+            if BADGEMAXXER_PID.read_text().strip() == str(os.getpid()):
+                BADGEMAXXER_PID.unlink()
+        except OSError:
+            pass
+    atexit.register(clear)
 
 
 def execute_entrypoint() -> None:
+    mark_running()
     if os.name != "nt":
         for sig in (signal.SIGHUP, signal.SIGTERM):
             signal.signal(sig, lambda signum, frame: sys.exit(128 + signum))

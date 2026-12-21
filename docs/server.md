@@ -209,7 +209,7 @@ If you turned the tray icon on, `badgemaxxer tray` is listed too (`show the tray
 | `remove-account` | Stops using an account on this server, see [Add or remove an account](#add-or-remove-an-account). |
 | `tray` | See [Tray icon on a desktop](#tray-icon-on-a-desktop). |
 | `uninstall` | See [Uninstall](#uninstall). |
-| `version` | Prints the version, for example `1.4.2`. |
+| `version` | Prints the version, for example `1.4.3`. |
 
 `badgemaxxer <command> --help` lists the options of one command. `badgemaxxer --help` lists all commands.
 
@@ -224,7 +224,7 @@ badgemaxxer status
 ```
 
 ```text
-  BadgeMaxxer 1.4.2 · server mode
+  BadgeMaxxer 1.4.3 · server mode
 
   account    @name (123456789012345678)
   streamer   running since 16.12. 09:02 (3h 12m) · restarts 0 · autostart on
@@ -280,9 +280,9 @@ badgemaxxer update
 
 It asks GitHub for the newest release, downloads that release's `install.sh`, stops the running services, runs the installer into the same folder (your login, settings and stats stay) and starts the services again. If the installer fails, it says `the installer failed, see above. The old version stays, starting it again ...` and starts the old version.
 
-- If you are already on that version it says `already on 1.4.2`. `--force` installs it anyway.
-- **It never goes back to an older release by itself.** If your version is newer than the newest release, it says so and does nothing: `1.4.2 is newer than the newest release v1.4.1, nothing to do`.
-- `badgemaxxer update --tag v1.4.2` installs exactly that release, also an older one. This is the only way to downgrade.
+- If you are already on that version it says `already on 1.4.3`. `--force` installs it anyway.
+- **It never goes back to an older release by itself.** If your version is newer than the newest release, it says so and does nothing: `1.4.3 is newer than the newest release v1.4.2, nothing to do`.
+- `badgemaxxer update --tag v1.4.3` installs exactly that release, also an older one. This is the only way to downgrade.
 - After the update it checks that the streamer can run (Node.js, `ffmpeg`, packages), writes the service files again and starts what ran before. A server set up with a version before multi-account support converts itself: its account becomes the first entry in `Server/server.json` and its streamer runs as `badgemaxxer-streamer@<account ID>.service`. You do not need to run the setup again. If the streamer is not ready it says `the streamer is not ready, see above. Fix it, then: badgemaxxer start`.
 
 The installer may ask for your sudo password on Debian and Ubuntu when a system package is missing.
@@ -319,7 +319,7 @@ lists them:
     game time  off
 ```
 
-The logins are the saved accounts of this BadgeMaxxer folder, the same ones as `Switch Account` in the main menu: the first one in `session.json`, the others in `accounts/<ID>.json`. Every command takes an account where it makes sense, see [Commands](#commands).
+The logins are the saved accounts of this BadgeMaxxer folder, the same ones as `Manage Accounts` > `Switch Account` in the main menu: the first one in `session.json`, the others in `accounts/<ID>.json`. Every command takes an account where it makes sense, see [Commands](#commands).
 
 ### Add or remove an account
 
@@ -334,6 +334,8 @@ badgemaxxer remove-account @name
 ```
 
 asks `Stop using @name on this server?`, then stops and disables its streamer and removes it from `Server/server.json`. Its login stays saved in the BadgeMaxxer folder, so you can add it again later. If the Watcher watched that account, it watches the next streaming account. The last account cannot be removed this way, use [Uninstall](#uninstall).
+
+**Manage Accounts** > **Forget Account** in the main menu does not remove an account the server mode streams with. It says `the server mode streams with <name>, remove it there first: badgemaxxer remove-account <ID>`.
 
 ### Memory
 
