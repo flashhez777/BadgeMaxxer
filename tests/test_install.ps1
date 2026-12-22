@@ -76,8 +76,11 @@ $fakePythonFail = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-python-fail
 try {
     [IO.File]::WriteAllText($fakePythonOk, "@echo off" + [Environment]::NewLine + "exit /b 0" + [Environment]::NewLine, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($fakePythonFail, "@echo off" + [Environment]::NewLine + "echo simulated python error 1>&2" + [Environment]::NewLine + "exit /b 1" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    $global:LASTEXITCODE = 37
     Assert-True (Test-PythonExecutable -Exe $fakePythonOk -Pre @()) "Python probe must accept a working executable."
+    Assert-Equal $global:LASTEXITCODE 37 "Successful Python probing must preserve the caller's exit code."
     Assert-True (-not (Test-PythonExecutable -Exe $fakePythonFail -Pre @())) "Python probe must reject a failing executable without terminating the installer."
+    Assert-Equal $global:LASTEXITCODE 37 "Failed Python probing must preserve the caller's exit code."
 }
 finally {
     Remove-Item -LiteralPath $fakePythonOk, $fakePythonFail -Force -ErrorAction SilentlyContinue
@@ -115,4 +118,5 @@ finally {
 # Preserve the known session.json data-safety contract.
 Assert-True ($source -notmatch '(?im)^\s*(Remove-Item|Move-Item|Set-Content|Clear-Content)[^\r\n]*session\.json') "Installer must not alter or delete session.json."
 
-Write-Host "Installer PowerShell parser, fork source integrity, automatic runtime setup, and session-safety tests passed." -ForegroundColor Green
+Write-Host "Installer PowerShell parser, fork source integrity, Python detection, automatic runtime setup, and session-safety tests passed." -ForegroundColor Green
+$global:LASTEXITCODE = 0
