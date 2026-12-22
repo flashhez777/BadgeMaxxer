@@ -33,31 +33,92 @@ function Format-Mb([long]$Bytes) {
     return ($Bytes / 1MB).ToString("0.00", [Globalization.CultureInfo]::InvariantCulture)
 }
 
-function Find-Python {
-    $candidates = @(
-        @{ Exe = "py"; Pre = @("-3") },
-        @{ Exe = "python"; Pre = @() },
-        @{ Exe = "python3"; Pre = @() }
+function Test-PythonExecutable {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [string[]]$Pre = @()
     )
-    foreach ($candidate in $candidates) {
-        $exe = [string]$candidate.Exe
-        if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) {
+
+    $previousPreference = $ErrorActionPreference
+    try {
+        # PowerShell 5.1 can promote native stderr into a terminating error when
+        # ErrorActionPreference is Stop. Merge stderr into stdout for this probe.
+        $ErrorActionPreference = "Continue"
+        $global:LASTEXITCODE = -1
+        $probe = "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"
+        $null = @(& $Exe @Pre -c $probe 2>&1)
+        return ($LASTEXITCODE -eq 0)
+    }
+    catch {
+        return $false
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+function Find-Python {
+    $candidates = @()
+
+    foreach ($name in @("py", "python", "python3")) {
+        $command = Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -eq $command) {
             continue
         }
-        $pre = @($candidate.Pre)
-        try {
-            & $exe @pre -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" 2>$null
-            if ($LASTEXITCODE -eq 0) {
-                return @{ Exe = $exe; Pre = $pre }
+
+        $exe = if ($command.Source) { [string]$command.Source } else { [string]$command.Path }
+        if ([string]::IsNullOrWhiteSpace($exe)) {
+            continue
+        }
+        # The WindowsApps aliases open the Store instead of running Python.
+        if ($exe -match '(?i)[\\/]Microsoft[\\/]WindowsApps[\\/]') {
+            continue
+        }
+
+        $pre = if ($name -eq "py") { @("-3") } else { @() }
+        $candidates += @{ Exe = $exe; Pre = $pre }
+    }
+
+    # Winget's Python installer may finish before the new PATH reaches this
+    # PowerShell process. Discover the standard per-user and machine locations.
+    $installRoots = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $installRoots += Join-Path $env:LOCALAPPDATA "Programs\Python"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $installRoots += $env:ProgramFiles
+    }
+    foreach ($root in $installRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+        $directories = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(Python3[0-9]{2}|Python3[0-9]+)$' } |
+            Sort-Object -Property Name -Descending
+        foreach ($directory in $directories) {
+            $pythonExe = Join-Path $directory.FullName "python.exe"
+            if (Test-Path -LiteralPath $pythonExe -PathType Leaf) {
+                $candidates += @{ Exe = $pythonExe; Pre = @() }
             }
         }
-        catch {
+    }
+
+    $seen = @{}
+    foreach ($candidate in $candidates) {
+        $exe = [string]$candidate.Exe
+        $key = $exe.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) {
             continue
+        }
+        $seen[$key] = $true
+        $pre = @($candidate.Pre)
+        if (Test-PythonExecutable -Exe $exe -Pre $pre) {
+            return @{ Exe = $exe; Pre = $pre }
         }
     }
     return $null
 }
-
 function Refresh-ProcessPath {
     $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -197,18 +258,32 @@ function Install-BadgeMaxxer {
 
     Write-Section 2 "Checking Python"
     $py = Find-Python
-    if (-not $py -and (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Step "Python 3.9 or newer not found; installing Python 3.12 with winget ..."
-        winget install -e --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements
-        $wingetExit = $LASTEXITCODE
-        Refresh-ProcessPath
-        $py = Find-Python
-        if (-not $py) {
-            throw "Python installation did not complete (winget exit code $wingetExit). Install Python 3.9+ and rerun install.ps1."
+    if (-not $py) {
+        $wingetCommand = Get-Command -Name "winget" -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -ne $wingetCommand) {
+            $wingetPath = if ($wingetCommand.Source) { [string]$wingetCommand.Source } else { [string]$wingetCommand.Path }
+            Write-Step "Python 3.9 or newer not found; installing Python 3.12 with winget ..."
+            $wingetExit = -1
+            try {
+                # Start-Process isolates winget's stderr from PowerShell's global Stop preference.
+                $wingetArguments = "install --exact --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+                $wingetProcess = Start-Process -FilePath $wingetPath -ArgumentList $wingetArguments -Wait -PassThru -NoNewWindow -ErrorAction Stop
+                $wingetExit = [int]$wingetProcess.ExitCode
+            }
+            catch {
+                Write-Info "winget launch failed: $($_.Exception.GetBaseException().Message)"
+            }
+
+            Refresh-ProcessPath
+            $py = Find-Python
+            if (-not $py) {
+                throw "Python installation could not be verified (winget exit code $wingetExit). Reopen PowerShell and retry; if Python is still missing, install Python 3.9+ from https://www.python.org/downloads/."
+            }
         }
     }
     if (-not $py) {
-        throw "Python 3.9 or newer is required. Install it from https://www.python.org/downloads/ and rerun install.ps1."
+        throw "Python 3.9 or newer is required, and winget is unavailable. Install Python from https://www.python.org/downloads/, then rerun install.ps1."
     }
     Write-Ok "Python found: $($py.Exe)"
 
