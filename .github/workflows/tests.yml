@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python sources
-        run: python -m compileall -q BadgeMaxxer.py lib Watcher GameTime
+        run: python -m compileall -q BadgeMaxxer.py lib Watcher GameTime Bot
       - name: Run unit tests
         run: python -m unittest discover -s tests -t . -v
 
@@ -51,3 +51,41 @@ jobs:
       - name: Run installer state and integrity tests
         shell: pwsh
         run: ./tests/test_install.ps1
+
+  official-bot:
+    name: Official Discord bot runtime
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - name: Install official bot dependencies
+        run: npm install --prefix Bot --ignore-scripts --no-audit --no-fund --silent
+      - name: Check bot JavaScript syntax and dependency tree
+        run: |
+          node --check Bot/bot.mjs
+          npm ls --prefix Bot --depth=0
+
+  release-manifest:
+    name: Release installer manifest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Verify installer lists and release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sh_files=$(sed -n 's/^FILES="\(.*\)"$/\1/p' install.sh | tr ' ' '\n' | sed '/^$/d' | sort)
+          ps_files=$(grep '^\$Files ' install.ps1 | grep -o '"[^"]*"' | tr -d '"' | sort)
+          diff -u <(printf '%s\n' "$sh_files") <(printf '%s\n' "$ps_files")
+          for f in $sh_files; do test -f "$f"; done
+          code=$(git ls-files '*.py' '*.js' | grep -v '^tests/' | grep -v '^Streamer/streamer_login.py$' | sort)
+          for f in $(comm -23 <(printf '%s\n' "$code") <(printf '%s\n' "$sh_files")); do
+            echo "::error::$f is tracked Python/JavaScript code but missing from the installer lists."
+            exit 1
+          done

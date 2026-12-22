@@ -1,0 +1,12 @@
+{
+  "name": "badgemaxxer-official-bot",
+  "private": true,
+  "description": "BadgeMaxxer official Discord bot runtime",
+  "type": "module",
+  "engines": {
+    "node": ">=24.17.0"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
+  }
+}

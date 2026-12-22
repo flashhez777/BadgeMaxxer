@@ -37,9 +37,11 @@ function Assert-Equal($actual, $expected, [string]$message) {
     }
 }
 
-# The selected upstream release contains 14 files. The fork-only helper is not
-# present in the v1.4.3 release tree or its SHA256SUMS manifest.
-Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not request the fork-only streamer_login.py from the upstream release."
+# The release contains the core application, requirements file and official bot runtime.
+# The retired fork-only streamer login helper is not distributed.
+Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not distribute the retired user-account streamer login helper."
+Assert-Contains $source "Bot/bot.mjs" "The official bot entry point is missing from the release list."
+Assert-Contains $source "requirements.txt" "The root requirements file is missing from the release list."
 Assert-Contains $source "function Convert-GitTreeToSizeMap" "GitHub tree size parsing is missing."
 Assert-Contains $source "function Get-TotalDownloadSize" "Complete download-size calculation is missing."
 Assert-Contains $source "function Get-RemoteSizes" "GitHub release tree size lookup is missing."
@@ -60,7 +62,7 @@ finally {
     }
 }
 
-Assert-Equal $Files.Count 14 "The release installer file list must exactly match the upstream release payload."
+Assert-Equal $Files.Count 19 "The release installer file list must include the official bot runtime and requirements."
 
 # Tree metadata includes exact byte sizes for blobs and ignores folders.
 $sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024},{"path":"Streamer/Streamer.js","type":"blob","size":2048},{"path":"Streamer","type":"tree"}]}'
