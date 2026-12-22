@@ -434,3 +434,593 @@ def install(need: list[str], log: Log, runner: Runner | None = None) -> None:
 
 def manual_help(names: list[str]) -> list[str]:
     return [MANUAL_HELP[n] for n in names if n in MANUAL_HELP]
+
+# ---------------------------------------------------------------------------
+# Generic Node.js and FFmpeg toolchain bootstrap
+#
+# This is deliberately separate from install()/missing(), which belong to the
+# retired user-account streamer path. The local tools launcher calls only
+# ensure_runtime_tools(); it never reads or accepts a Discord user token.
+# ---------------------------------------------------------------------------
+
+RUNTIME_NODE_VERSION = "24.24.0"
+RUNTIME_NODE_MIN = (24, 17)
+RUNTIME_NODE_SHA256 = {
+    "x64": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+    "arm64": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f",
+}
+RUNTIME_FFMPEG_VERSION = "9.1"
+RUNTIME_FFMPEG_URL = (
+    "https://github.com/GyanD/codexffmpeg/releases/download/9.1/"
+    "ffmpeg-9.1-essentials_build.zip"
+)
+RUNTIME_FFMPEG_SHA256 = (
+    "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+)
+
+
+def runtime_temp_paths(temp_root: str | os.PathLike | None = None) -> dict[str, Path]:
+    """Return isolated download/cache/log directories beneath the OS temp folder."""
+    configured_root = os.environ.get("BADGEMAXXER_TEMP_ROOT")
+    if temp_root is not None:
+        root = Path(temp_root) / "BadgeMaxxer" / "runtime-tools"
+    elif configured_root:
+        root = Path(configured_root)
+    else:
+        base = Path(os.environ.get("TEMP") or os.environ.get("TMPDIR") or tempfile.gettempdir())
+        root = base / "BadgeMaxxer" / "runtime-tools"
+    return {
+        "root": root,
+        "downloads": root / "downloads",
+        "cache": root / "cache",
+        "logs": root / "logs",
+    }
+
+
+def prepare_runtime_temp_environment(
+    temp_root: str | os.PathLike | None = None,
+) -> dict[str, Path]:
+    """Create temp-only working folders and direct pip/npm temp data to them."""
+    import tempfile as _tempfile
+
+    paths = runtime_temp_paths(temp_root)
+    for folder in paths.values():
+        folder.mkdir(parents=True, exist_ok=True)
+
+    temp_value = str(paths["root"])
+    os.environ["BADGEMAXXER_TEMP_ROOT"] = temp_value
+    os.environ["TEMP"] = temp_value
+    os.environ["TMP"] = temp_value
+    os.environ["TMPDIR"] = temp_value
+    _tempfile.tempdir = temp_value
+
+    pip_cache = paths["cache"] / "pip"
+    for folder in (pip_cache,):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    os.environ["PIP_CACHE_DIR"] = str(pip_cache)
+    return paths
+
+
+def merge_path_entries(
+    current: str,
+    additions: list[str] | tuple[str, ...],
+    *,
+    pathsep: str | None = None,
+    case_insensitive: bool | None = None,
+) -> str:
+    """Append paths once, preserving order and handling Windows case-insensitivity."""
+    sep = pathsep or os.pathsep
+    insensitive = os.name == "nt" if case_insensitive is None else case_insensitive
+
+    def key(value: str) -> str:
+        value = os.path.normpath(value.strip().strip('"'))
+        return value.casefold() if insensitive else value
+
+    parts = [part for part in current.split(sep) if part.strip()]
+    seen = {key(part) for part in parts}
+    for item in additions:
+        value = str(item).strip().strip('"')
+        if not value:
+            continue
+        normalized = key(value)
+        if normalized not in seen:
+            parts.append(value)
+            seen.add(normalized)
+    return sep.join(parts)
+
+
+def _safe_zip_member(name: str):
+    """Normalize a ZIP member and reject absolute paths and traversal."""
+    from pathlib import PurePosixPath
+
+    normalized = name.replace("\\", "/")
+    member = PurePosixPath(normalized)
+    if (
+        member.is_absolute()
+        or not member.parts
+        or any(part in ("", ".", "..") for part in member.parts)
+        or ":" in member.parts[0]
+    ):
+        raise ValueError(f"unsafe archive member: {name!r}")
+    return member
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download_verified(url: str, destination: Path, expected_sha256: str) -> Path:
+    """Download a pinned binary into TEMP and verify it before it can be extracted."""
+    import urllib.request
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file() and _sha256_file(destination) == expected_sha256:
+        return destination
+
+    partial = destination.with_suffix(destination.suffix + ".part")
+    partial.unlink(missing_ok=True)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "BadgeMaxxer-runtime-tools-bootstrap/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, partial.open("wb") as output:
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                output.write(block)
+        actual = _sha256_file(partial)
+        if actual.lower() != expected_sha256.lower():
+            raise RuntimeError(
+                f"SHA-256 verification failed for {destination.name}: "
+                f"expected {expected_sha256}, received {actual}"
+            )
+        partial.replace(destination)
+        return destination
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def _write_process_log(log_path: Path, command: list[str], done) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8", errors="replace") as stream:
+        stream.write("Command: " + subprocess.list2cmdline([str(x) for x in command]) + "\n")
+        stream.write(f"Exit code: {done.returncode}\n\n")
+        if done.stdout:
+            stream.write("[stdout]\n" + done.stdout + "\n")
+        if done.stderr:
+            stream.write("[stderr]\n" + done.stderr + "\n")
+
+
+def _run_logged(
+    command: list[str],
+    log_path: Path,
+    *,
+    env: dict[str, str] | None = None,
+    timeout: int = 1800,
+    cwd: str | os.PathLike | None = None,
+) -> subprocess.CompletedProcess:
+    done = subprocess.run(
+        [str(part) for part in command],
+        cwd=str(cwd) if cwd is not None else None,
+        env=env or os.environ.copy(),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+    _write_process_log(log_path, command, done)
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"Dependency command failed (exit {done.returncode}). "
+            f"Detailed output is in the temporary log: {log_path}"
+        )
+    return done
+
+
+def install_python_requirements(
+    requirements_file: str | os.PathLike,
+    *,
+    python_executable: str | os.PathLike | None = None,
+    temp_root: str | os.PathLike | None = None,
+) -> Path:
+    """Install a requirements file quietly, keeping pip cache/logs under TEMP."""
+    paths = prepare_runtime_temp_environment(temp_root)
+    requirements = Path(requirements_file).resolve()
+    if not requirements.is_file():
+        raise FileNotFoundError(f"requirements file not found: {requirements}")
+    python = str(python_executable or sys.executable)
+    command = [
+        python, "-m", "pip", "install",
+        "--quiet", "--disable-pip-version-check", "--no-warn-script-location",
+        "--cache-dir", str(paths["cache"] / "pip"),
+        "--log", str(paths["logs"] / "pip-install.log"),
+        "-r", str(requirements),
+    ]
+    _run_logged(command, paths["logs"] / "pip-command.log", env=os.environ.copy())
+    return paths["logs"] / "pip-install.log"
+
+
+def _windows_tools_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        return Path(base) / "BadgeMaxxer" / "tools"
+    return Path.home() / "AppData" / "Local" / "BadgeMaxxer" / "tools"
+
+
+def _windows_architecture() -> str:
+    machine = platform.machine().lower()
+    if machine in ("amd64", "x86_64", "x64"):
+        return "x64"
+    if machine in ("arm64", "aarch64"):
+        return "arm64"
+    raise RuntimeError(
+        f"Automatic runtime-tools runtime installation does not support Windows architecture {platform.machine()!r}."
+    )
+
+
+def _node_version_from_executable(executable: Path) -> tuple[int, ...] | None:
+    try:
+        done = subprocess.run(
+            [str(executable), "--version"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if done.returncode != 0:
+            return None
+        return tuple(int(part) for part in done.stdout.strip().lstrip("v").split(".")[:3])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _install_windows_node_runtime(paths: dict[str, Path]) -> tuple[Path, Path]:
+    import zipfile
+
+    arch = _windows_architecture()
+    tools = _windows_tools_dir()
+    destination = tools / "node" / RUNTIME_NODE_VERSION / arch
+    node_exe = destination / "node.exe"
+    npm_cli = destination / "node_modules" / "npm" / "bin" / "npm-cli.js"
+
+    # Prefer a compatible system Node only when its matching npm CLI is present.
+    system_node = shutil.which("node")
+    if system_node:
+        system_path = Path(system_node)
+        version = _node_version_from_executable(system_path)
+        system_npm_cli = system_path.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        if version and version[:2] >= RUNTIME_NODE_MIN and system_npm_cli.is_file():
+            return system_path, system_npm_cli
+
+    if not (node_exe.is_file() and npm_cli.is_file()):
+        filename = f"node-v{RUNTIME_NODE_VERSION}-win-{arch}.zip"
+        url = f"https://nodejs.org/dist/v{RUNTIME_NODE_VERSION}/{filename}"
+        archive = _download_verified(
+            url,
+            paths["downloads"] / filename,
+            RUNTIME_NODE_SHA256[arch],
+        )
+        staging = paths["downloads"] / f"node-extract-{arch}"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as bundle:
+            members = bundle.infolist()
+            for item in members:
+                _safe_zip_member(item.filename)
+            bundle.extractall(staging)
+
+        source = staging / f"node-v{RUNTIME_NODE_VERSION}-win-{arch}"
+        if not (source / "node.exe").is_file():
+            candidates = [p for p in staging.iterdir() if p.is_dir()]
+            source = candidates[0] if len(candidates) == 1 else source
+        if not (source / "node.exe").is_file():
+            raise RuntimeError("The verified Node.js archive did not contain node.exe.")
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        replacement = destination.with_name(destination.name + ".new")
+        shutil.rmtree(replacement, ignore_errors=True)
+        shutil.copytree(source, replacement)
+        shutil.rmtree(destination, ignore_errors=True)
+        replacement.replace(destination)
+
+    if not (node_exe.is_file() and npm_cli.is_file()):
+        raise RuntimeError("Node.js or its bundled npm CLI is missing after installation.")
+    version = _node_version_from_executable(node_exe)
+    if not version or version[:2] < RUNTIME_NODE_MIN:
+        raise RuntimeError("The installed Node.js version does not meet the local toolchain requirement.")
+    return node_exe, npm_cli
+
+
+def _install_windows_ffmpeg_runtime(paths: dict[str, Path]) -> Path:
+    import zipfile
+
+    # Gyan's pinned essentials ZIP is x64; Windows on ARM can run it through
+    # the OS x64-emulation layer. Verification below fails clearly if unavailable.
+    tools = _windows_tools_dir()
+    destination = tools / "ffmpeg" / RUNTIME_FFMPEG_VERSION
+    bin_dir = destination / "bin"
+    ffmpeg_exe = bin_dir / "ffmpeg.exe"
+    if ffmpeg_exe.is_file():
+        try:
+            if subprocess.run(
+                [str(ffmpeg_exe), "-version"],
+                capture_output=True, timeout=15, check=False,
+            ).returncode == 0:
+                return ffmpeg_exe
+        except OSError:
+            pass
+
+    filename = f"ffmpeg-{RUNTIME_FFMPEG_VERSION}-essentials_build.zip"
+    archive = _download_verified(
+        RUNTIME_FFMPEG_URL,
+        paths["downloads"] / filename,
+        RUNTIME_FFMPEG_SHA256,
+    )
+    staging = paths["downloads"] / f"ffmpeg-extract-{RUNTIME_FFMPEG_VERSION}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    expected_root = f"ffmpeg-{RUNTIME_FFMPEG_VERSION}-essentials_build/bin/"
+    wanted = ("ffmpeg.exe", "ffprobe.exe", "ffplay.exe")
+    with zipfile.ZipFile(archive) as bundle:
+        names = set(bundle.namelist())
+        for name in names:
+            _safe_zip_member(name)
+        for executable in wanted:
+            member = expected_root + executable
+            if member not in names:
+                raise RuntimeError(f"FFmpeg archive is missing {executable}.")
+            with bundle.open(member) as source, (staging / executable).open("wb") as target:
+                shutil.copyfileobj(source, target)
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    replacement = destination.with_name(destination.name + ".new")
+    shutil.rmtree(replacement, ignore_errors=True)
+    replacement.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(staging, replacement / "bin")
+    shutil.rmtree(destination, ignore_errors=True)
+    replacement.replace(destination)
+
+    if not ffmpeg_exe.is_file():
+        raise RuntimeError("FFmpeg was not installed correctly.")
+    done = subprocess.run(
+        [str(ffmpeg_exe), "-version"],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError("The installed FFmpeg executable did not start.")
+    return ffmpeg_exe
+
+
+def _persist_windows_runtime_path(entries: list[str], ffmpeg_exe: Path | None = None) -> None:
+    """Persist only this user's PATH; no machine-wide environment changes or elevation."""
+    if os.name != "nt":
+        return
+    import winreg
+
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER, "Environment", 0,
+        winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE,
+    ) as key:
+        try:
+            current, value_type = winreg.QueryValueEx(key, "Path")
+        except OSError:
+            current, value_type = "", winreg.REG_EXPAND_SZ
+        updated = merge_path_entries(
+            ";".join(entries), str(current).split(";"),
+            pathsep=";", case_insensitive=True
+        )
+        winreg.SetValueEx(
+            key, "Path", 0,
+            value_type if value_type in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ,
+            updated,
+        )
+        if ffmpeg_exe is not None:
+            winreg.SetValueEx(key, "FFMPEG_PATH", 0, winreg.REG_SZ, str(ffmpeg_exe))
+
+    # Notify already-running Windows shells/apps. The current process is updated separately.
+    try:
+        import ctypes
+        HWND_BROADCAST = 0xFFFF
+        WM_SETTINGCHANGE = 0x001A
+        SMTO_ABORTIFHUNG = 0x0002
+        ctypes.windll.user32.SendMessageTimeoutW(
+            HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment",
+            SMTO_ABORTIFHUNG, 5000, None,
+        )
+    except Exception:
+        pass
+
+
+def _quiet_package_runner(paths: dict[str, Path]):
+    counter = {"value": 0}
+
+    def run(label: str, command: list[str], **kwargs):
+        counter["value"] += 1
+        parser = kwargs.pop("parser", None)
+        kwargs.pop("watch_file", None)
+        timeout = kwargs.pop("timeout", 1800)
+        # Package-manager output is captured into TEMP, not printed to the terminal.
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            env=os.environ.copy(),
+            check=False,
+        )
+        safe_label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-") or "packages"
+        _write_process_log(
+            paths["logs"] / f"system-install-{counter['value']}-{safe_label}.log",
+            command,
+            done,
+        )
+        return done
+
+    return run
+
+
+def ensure_runtime_tools(
+    *,
+    include_ffmpeg: bool = True,
+    temp_root: str | os.PathLike | None = None,
+) -> dict[str, str]:
+    """
+    Install/verify Node.js + npm and optionally FFmpeg without a Discord runtime.
+
+    Windows binaries are downloaded as SHA-256-pinned portable archives to
+    TEMP, installed per-user under LOCALAPPDATA, and added to the current
+    process PATH and the user's persistent PATH. pip cache and all download,
+    setup, and diagnostic logs stay under TEMP. No UAC elevation is used.
+    """
+    paths = prepare_runtime_temp_environment(temp_root)
+    ffmpeg_exe: Path | None = None
+
+    if os.name == "nt":
+        node_exe, npm_cli = _install_windows_node_runtime(paths)
+        path_entries = [str(node_exe.parent)]
+
+        if include_ffmpeg:
+            configured_ffmpeg = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
+            if configured_ffmpeg and _runs([configured_ffmpeg, "-version"]):
+                ffmpeg_exe = Path(configured_ffmpeg)
+            else:
+                ffmpeg_exe = _install_windows_ffmpeg_runtime(paths)
+            path_entries.insert(0, str(ffmpeg_exe.parent))
+
+        os.environ["PATH"] = merge_path_entries(
+            os.pathsep.join(path_entries),
+            os.environ.get("PATH", "").split(os.pathsep),
+            pathsep=os.pathsep,
+            case_insensitive=True,
+        )
+        if ffmpeg_exe is not None:
+            os.environ["FFMPEG_PATH"] = str(ffmpeg_exe)
+        _persist_windows_runtime_path(path_entries, ffmpeg_exe)
+
+    else:
+        if shutil.which("pacman"):
+            raise RuntimeError(
+                "Automatic package installation is disabled on Arch Linux because pacman -Syu "
+                "would upgrade the whole system. Install Node.js 24.17+ and FFmpeg with your "
+                "normal package-maintenance workflow, then rerun this tool."
+            )
+
+        need = missing(RUNTIME_NODE_MIN)
+        detected_node = _node_version()
+        if detected_node is None or detected_node[:2] < RUNTIME_NODE_MIN:
+            need.append("node")
+        if not include_ffmpeg:
+            need = [item for item in need if item != "ffmpeg"]
+        elif "ffmpeg" not in need:
+            configured_ffmpeg = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
+            if not configured_ffmpeg or not _runs([configured_ffmpeg, "-version"]):
+                need.append("ffmpeg")
+        need = list(dict.fromkeys(need))
+        if need:
+            install(need, lambda *_args: None, runner=_quiet_package_runner(paths))
+        refresh_path()
+
+        node_path = shutil.which("node")
+        if not node_path:
+            raise RuntimeError("Node.js 24.17 or newer is required.")
+        node_exe = Path(node_path)
+        npm_path = shutil.which("npm")
+        if not npm_path:
+            raise RuntimeError("npm was not found after Node.js installation.")
+        npm_cli = Path(npm_path)
+
+        if include_ffmpeg:
+            ffmpeg_value = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
+            if not ffmpeg_value:
+                raise RuntimeError("FFmpeg installation did not complete.")
+            ffmpeg_exe = Path(ffmpeg_value)
+
+    node_version = subprocess.run(
+        [str(node_exe), "--version"],
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if node_version.returncode != 0:
+        raise RuntimeError("The installed Node.js executable failed its final verification.")
+    try:
+        version = tuple(int(part) for part in node_version.stdout.strip().lstrip("v").split(".")[:2])
+    except ValueError as exc:
+        raise RuntimeError("The installed Node.js version could not be parsed.") from exc
+    if version < RUNTIME_NODE_MIN:
+        raise RuntimeError(
+            f"Node.js {node_version.stdout.strip()} is too old; "
+            f"{RUNTIME_NODE_MIN[0]}.{RUNTIME_NODE_MIN[1]} or newer is required."
+        )
+
+    if include_ffmpeg:
+        if ffmpeg_exe is None:
+            raise RuntimeError("FFmpeg installation did not complete.")
+        ffmpeg_check = subprocess.run(
+            [str(ffmpeg_exe), "-version"],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if ffmpeg_check.returncode != 0:
+            raise RuntimeError("The installed FFmpeg executable failed its final verification.")
+
+    return {
+        "node": str(node_exe),
+        "node_version": node_version.stdout.strip(),
+        "npm": str(npm_cli),
+        "logs": str(paths["logs"]),
+        "temp": str(paths["root"]),
+        "ffmpeg": str(ffmpeg_exe) if ffmpeg_exe is not None else "",
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Explicit, standalone installer entry point; no Discord code is loaded."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Install or verify the local Node.js/FFmpeg toolchain."
+    )
+    parser.add_argument(
+        "--install-runtime-tools",
+        action="store_true",
+        help="quietly install Python requirements, Node.js/npm and FFmpeg",
+    )
+    parser.add_argument(
+        "--skip-ffmpeg",
+        action="store_true",
+        help="install Node.js/npm but do not install or verify FFmpeg",
+    )
+    args = parser.parse_args(argv)
+    if not args.install_runtime_tools:
+        parser.print_help()
+        return 2
+
+    root = Path(__file__).resolve().parents[1]
+    try:
+        install_python_requirements(root / "requirements.txt")
+        result = ensure_runtime_tools(include_ffmpeg=not args.skip_ffmpeg)
+        print(f"Node.js: {result['node_version']}")
+        print(f"npm: {result['npm']}")
+        if result["ffmpeg"]:
+            print(f"FFmpeg: {result['ffmpeg']}")
+        print(f"Logs and downloads: {result['temp']}")
+        return 0
+    except Exception as exc:
+        paths = runtime_temp_paths()
+        paths["logs"].mkdir(parents=True, exist_ok=True)
+        error_log = paths["logs"] / "runtime-install-error.log"
+        with error_log.open("a", encoding="utf-8", errors="replace") as stream:
+            stream.write(f"{type(exc).__name__}: {exc}\n")
+        print(f"Runtime installation failed. Details: {error_log}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
