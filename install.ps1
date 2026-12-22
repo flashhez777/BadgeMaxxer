@@ -40,6 +40,8 @@ function Test-PythonExecutable {
     )
 
     $previousPreference = $ErrorActionPreference
+    $hadLastExitCode = $null -ne (Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)
+    $previousLastExitCode = $global:LASTEXITCODE
     try {
         # PowerShell 5.1 can promote native stderr into a terminating error when
         # ErrorActionPreference is Stop. Merge stderr into stdout for this probe.
@@ -54,6 +56,13 @@ function Test-PythonExecutable {
     }
     finally {
         $ErrorActionPreference = $previousPreference
+        # A failed candidate must not leak its exit code into its caller.
+        if ($hadLastExitCode) {
+            $global:LASTEXITCODE = $previousLastExitCode
+        }
+        else {
+            Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 }
 
