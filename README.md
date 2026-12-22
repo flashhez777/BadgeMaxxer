@@ -40,7 +40,7 @@ BadgeMaxxer is a terminal-based Discord utility. The former user-account Go Live
 | Game Variety | Supported | Short sessions across the whole catalog of games Discord detects. |
 | Go Live Streaming | Retired | The legacy user-account streamer has been disabled. |
 
-This fork does not include a Discord bot runtime. Its standalone dependency installer only provisions local Python, Node.js/npm and FFmpeg tools.
+This fork does not include a Discord bot runtime. The standalone dependency installer provisions local Python, Node.js/npm and FFmpeg tools without connecting to Discord.
 
 ## Disclaimer
 
@@ -146,7 +146,7 @@ Close BadgeMaxxer before updating. The installer replaces program files and pres
 - **Runtime tool installer**: `python lib/auto_install.py --install-runtime-tools` quietly provisions the local Node.js/npm and FFmpeg toolchain. It does not install or launch a Discord bot.
 - **Inspect Discord Profile & Badges**: lists the badges on your profile and your progress on the level badges.
 - **Tray icon (Linux desktops)**: while the main menu runs, an icon shows the current application state, with **Quit BadgeMaxxer** in its menu. Set `BADGEMAXXER_NO_TRAY=1` to turn it off ([details](docs/linux.md#tray-icon)).
-- **Server mode (Linux)**: the streamer runs 24/7 on a server or VPS, see [Server mode](#server-mode-linux).
+- **Server mode (Linux)**: the server wrapper remains for scheduled Game Time functions; its legacy Go Live streamer is retired. See [Server mode](#server-mode-linux).
 
 ## Menu
 
@@ -220,7 +220,7 @@ The Discord desktop app has to run on that computer, logged in to the account yo
 
 ## Retired integrations
 
-The legacy user-account Go Live streamer and alt-account Watcher are disabled in this fork. No Discord bot runtime, Discord.js client, bot token handling, or bot application-command service is included.
+The legacy user-account Go Live streamer and alt-account Watcher are disabled in this fork. No Discord bot service or Discord.js dependency is included.
 
 ## Requirements
 
@@ -268,8 +268,6 @@ Installed:
 | `Watcher/stream_watcher.py` | Retired entry point; exits with a migration notice |
 | `Streamer/Streamer.js` | Retired legacy streamer entry point; exits with a migration notice |
 | `Streamer/package.json` | Empty compatibility manifest for the retired streamer entry point |
-| `Bot/launch.py` | Quietly installs the official bot runtime and launches the bot |
-| `Bot/README.md` | Official bot setup and dependency documentation |
 | `Server/server.py` | Legacy Linux server wrapper; the retired Go Live streamer no longer starts |
 | `requirements.txt` | Core Python dependency: `truststore` on Python 3.10 or newer |
 
