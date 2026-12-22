@@ -1,5 +1,2 @@
 # Core Python dependency for system certificate trust on Python 3.10+.
-# The official bot launcher otherwise uses only Python's standard library.
 truststore; python_version >= "3.10"
-
-# websocket/davey were only used by the retired user-account Watcher.
