@@ -45,6 +45,10 @@ Assert-Contains $source "Start-Process -FilePath $wingetPath" "Python setup must
 Assert-Contains $source "WindowsApps" "The Python Store execution alias must be skipped."
 Assert-Contains $source "function Convert-GitTreeToBlobMap" "Git tree blob verification metadata is missing."
 Assert-Contains $source "function Get-GitBlobSha1" "Git object integrity verification is missing."
+Assert-Contains $source "function Test-Interactive" "Original installer interactive detection is missing."
+Assert-Contains $source "function Write-Bar" "Original installer download progress implementation is missing."
+Assert-Contains $source "function Save-WithBar" "Original installer streaming download implementation is missing."
+Assert-Contains $source "function Save-SourceFile" "Reliable streamed download implementation is missing."
 Assert-Contains $source "--install-runtime-tools" "The Windows installer must automatically install Node.js/npm and FFmpeg."
 Assert-Contains $source "runtime-install-error.log" "Runtime setup failures must point to a diagnostic log."
 Assert-Contains $source "BADGEMAXXER_TEST_MODE" "Installer test-mode guard is missing."
@@ -84,6 +88,20 @@ try {
 }
 finally {
     Remove-Item -LiteralPath $fakePythonOk, $fakePythonFail -Force -ErrorAction SilentlyContinue
+}
+
+# Step 3 download path: stream a local fixture into the staging file and verify its Git blob.
+$sourceFixture = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-source-fixture-" + [Guid]::NewGuid().ToString("N") + ".bin")
+$downloadFixture = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-download-fixture-" + [Guid]::NewGuid().ToString("N") + ".bin")
+try {
+    [IO.File]::WriteAllBytes($sourceFixture, [byte[]](0, 1, 2, 3, 10, 13, 255, 65, 66, 67))
+    $sourceUri = ([Uri]$sourceFixture).AbsoluteUri
+    $downloadedBytes = Save-SourceFile -Url $sourceUri -Path $downloadFixture
+    Assert-Equal $downloadedBytes 10 "Streamed download returned the wrong byte count."
+    Assert-Equal (Get-GitBlobSha1 -Path $downloadFixture) (Get-GitBlobSha1 -Path $sourceFixture) "Streamed download changed source bytes."
+}
+finally {
+    Remove-Item -LiteralPath $sourceFixture, $downloadFixture -Force -ErrorAction SilentlyContinue
 }
 
 # Git tree metadata includes immutable blob IDs and exact byte sizes, but ignores folders.
