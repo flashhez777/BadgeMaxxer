@@ -48,14 +48,14 @@ The remaining legacy Game Time features use a normal user-account token and gene
 
 ## Install
 
-One command per system. It downloads BadgeMaxxer, checks every file against the release checksums, installs what it needs and starts BadgeMaxxer. The guides go through it step by step.
+On Windows, one command installs the current fork snapshot from an immutable Git commit, verifies every downloaded file, provisions Python requirements plus Node.js/npm and FFmpeg automatically, and starts BadgeMaxxer. The platform guides go through setup step by step.
 
 ### Windows
 
 Open PowerShell (not Command Prompt) and run:
 
 ```powershell
-irm https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.ps1 | iex
+irm https://raw.githubusercontent.com/flashhez777/BadgeMaxxer/main/install.ps1 | iex
 ```
 
 It installs into `%USERPROFILE%\BadgeMaxxer`. Guide: [docs/windows.md](docs/windows.md#install)

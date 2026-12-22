@@ -37,17 +37,18 @@ function Assert-Equal($actual, $expected, [string]$message) {
     }
 }
 
-# The release contains the core application and requirements file. No bot runtime is shipped.
-# The retired fork-only streamer login helper is not distributed.
-Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not distribute the retired user-account streamer login helper."
-Assert-Contains $source "requirements.txt" "The root requirements file is missing from the release list."
-Assert-Contains $source "function Convert-GitTreeToSizeMap" "GitHub tree size parsing is missing."
-Assert-Contains $source "function Get-TotalDownloadSize" "Complete download-size calculation is missing."
-Assert-Contains $source "function Get-RemoteSizes" "GitHub release tree size lookup is missing."
-Assert-Contains $source "function Get-MissingReleaseFiles" "Release checksum preflight validation is missing."
+# The installer must install the fork's actual source tree, not the upstream release.
+Assert-Contains $source "flashhez777" "The Windows installer must default to this fork."
+Assert-Contains $source "function Resolve-SourceCommit" "Immutable source commit resolution is missing."
+Assert-Contains $source "function Convert-GitTreeToBlobMap" "Git tree blob verification metadata is missing."
+Assert-Contains $source "function Get-GitBlobSha1" "Git object integrity verification is missing."
+Assert-Contains $source "--install-runtime-tools" "The Windows installer must automatically install Node.js/npm and FFmpeg."
+Assert-Contains $source "runtime-install-error.log" "Runtime setup failures must point to a diagnostic log."
 Assert-Contains $source "BADGEMAXXER_TEST_MODE" "Installer test-mode guard is missing."
+Assert-True ($source -notmatch '(?i)\bdavey\b') "The retired Watcher dependency must not be installed by the fork installer."
+Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not distribute the retired streamer login helper."
 
-# Load functions and installer constants without executing the network installer.
+# Load functions and installer constants without executing network or installation code.
 $previousTestMode = $env:BADGEMAXXER_TEST_MODE
 try {
     $env:BADGEMAXXER_TEST_MODE = "1"
@@ -61,28 +62,41 @@ finally {
     }
 }
 
-Assert-Equal $Files.Count 15 "The release installer file list must include the core application and requirements, without a Discord bot runtime."
+Assert-Equal $Owner "flashhez777" "The installer owner must default to the fork."
+Assert-Equal $Repo "BadgeMaxxer" "The installer repository must default to the fork."
+Assert-Equal $Files.Count 15 "The installer manifest must include all 15 current fork runtime files."
 Assert-True ($source -notmatch '(?i)Bot/(launch\.py|bot\.mjs|package\.json|README\.md)') "The Windows installer must not ship a Discord bot runtime."
 
-# Tree metadata includes exact byte sizes for blobs and ignores folders.
-$sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024},{"path":"Streamer/Streamer.js","type":"blob","size":2048},{"path":"Streamer","type":"tree"}]}'
+# Git tree metadata includes immutable blob IDs and exact byte sizes, but ignores folders.
+$sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"path":"lib/auto_install.py","type":"blob","size":2048,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"path":"lib","type":"tree"}]}'
 $sizes = Convert-GitTreeToSizeMap $sampleTree
+$blobs = Convert-GitTreeToBlobMap $sampleTree
 Assert-Equal $sizes["BadgeMaxxer.py"] 1024 "Git tree parser returned the wrong Python file size."
-Assert-Equal $sizes["Streamer/Streamer.js"] 2048 "Git tree parser returned the wrong JavaScript file size."
-Assert-True (-not $sizes.ContainsKey("Streamer")) "Git tree parser must not treat a directory as a downloadable file."
+Assert-Equal $sizes["lib/auto_install.py"] 2048 "Git tree parser returned the wrong helper file size."
+Assert-Equal $blobs["BadgeMaxxer.py"] ("a" * 40) "Git tree parser returned the wrong Git blob ID."
+Assert-True (-not $sizes.ContainsKey("lib")) "Git tree parser must not treat a directory as a downloadable file."
+Assert-True (-not $blobs.ContainsKey("lib")) "Git blob map must not treat a directory as a downloadable file."
 
-$total = Get-TotalDownloadSize -Files @("BadgeMaxxer.py", "Streamer/Streamer.js") -Sizes $sizes
+$total = Get-TotalDownloadSize -Files @("BadgeMaxxer.py", "lib/auto_install.py") -Sizes $sizes
 Assert-Equal $total 3072 "Download-size aggregation is incorrect."
 $incompleteTotal = Get-TotalDownloadSize -Files @("BadgeMaxxer.py", "missing.py") -Sizes $sizes
 Assert-Equal $incompleteTotal 0 "An incomplete size map must not be reported as a complete package size."
 
-# A missing release checksum must be caught before the download loop.
-$expected = @{ "BadgeMaxxer.py" = ("a" * 64) }
-$missing = @(Get-MissingReleaseFiles -Files @("BadgeMaxxer.py", "Streamer/Streamer.js") -Expected $expected)
-Assert-Equal $missing.Count 1 "Checksum preflight did not report the missing release file."
-Assert-Equal $missing[0] "Streamer/Streamer.js" "Checksum preflight reported the wrong missing file."
+$missing = @(Get-MissingSourceFiles -Files @("BadgeMaxxer.py", "missing.py") -BlobMap $blobs)
+Assert-Equal $missing.Count 1 "Source preflight did not report the missing file."
+Assert-Equal $missing[0] "missing.py" "Source preflight reported the wrong missing file."
+
+# Verify the exact Git blob hashing algorithm against a known object ID.
+$tempFile = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-git-hash-" + [Guid]::NewGuid().ToString("N"))
+try {
+    [IO.File]::WriteAllBytes($tempFile, [byte[]](104, 101, 108, 108, 111, 10))
+    Assert-Equal (Get-GitBlobSha1 -Path $tempFile) "ce013625030ba8dba906f756967f9e9ca394464a" "Git blob SHA-1 verification is incorrect."
+}
+finally {
+    Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+}
 
 # Preserve the known session.json data-safety contract.
 Assert-True ($source -notmatch '(?im)^\s*(Remove-Item|Move-Item|Set-Content|Clear-Content)[^\r\n]*session\.json') "Installer must not alter or delete session.json."
 
-Write-Host "Installer PowerShell parser, release manifest, download-size, and session-safety tests passed." -ForegroundColor Green
+Write-Host "Installer PowerShell parser, fork source integrity, automatic runtime setup, and session-safety tests passed." -ForegroundColor Green

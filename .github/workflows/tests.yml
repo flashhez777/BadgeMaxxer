@@ -43,13 +43,13 @@ jobs:
         run: node --check Streamer/Streamer.js
 
   installer:
-    name: PowerShell installer state tests
+    name: Windows PowerShell 5.1 installer state tests
     runs-on: windows-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Run installer state and integrity tests
-        shell: pwsh
+        shell: powershell
         run: ./tests/test_install.ps1
 
   release-manifest:

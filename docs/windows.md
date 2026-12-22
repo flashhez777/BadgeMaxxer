@@ -14,7 +14,7 @@ Menu and setting names are given in English. On Windows set to another language 
 - For **Streaming**, someone has to watch the stream: a second Discord account (an "alt") for the [Watcher](#watcher), or a friend.
 - For **Game Time with Stand-ins**, the Discord desktop app must be installed on this PC. The Endpoint run needs no Discord app.
 - You do **not** need to install Python first. The installer does it if Python is missing.
-- You do **not** need to run PowerShell as administrator. Windows asks for permission (a UAC prompt, click **Yes**) when BadgeMaxxer installs Node.js and ffmpeg for Streaming, and it may ask when the installer installs Python.
+- You do **not** need to run PowerShell as administrator. Node.js/npm and FFmpeg are installed as portable per-user tools; no UAC prompt is required for them. If Python is missing, the installer tries to install Python 3.12 with winget.
 
 ### Open PowerShell
 
@@ -33,7 +33,7 @@ On Windows 11 you can also right-click the Start button and click **Terminal**. 
 2. Copy this line and paste it into PowerShell (Ctrl+V or a right click), then press Enter:
 
 ```powershell
-irm https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.ps1 | iex
+irm https://raw.githubusercontent.com/flashhez777/BadgeMaxxer/main/install.ps1 | iex
 ```
 
 3. Wait. You should see lines like these (the version and the user name differ):
@@ -41,27 +41,28 @@ irm https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/insta
 ```text
   BadgeMaxxer installer
 
-  Release v1.4.3, fetching SHA256SUMS ...
-  Fetching BadgeMaxxer.py ....
-  Verified BadgeMaxxer.py (sha256 897e316b6811d531...)
+  Source: flashhez777/BadgeMaxxer @ <commit>
+  Expected download size: <size> MB
+  ok  1/15  BadgeMaxxer.py  <size> MB
   ...
-  Files saved to C:\Users\you\BadgeMaxxer (your session.json is never touched)
-  Installing missing Python packages: websockets, davey, truststore ...
-  Starting BadgeMaxxer
+  15 fork files installed to C:\Users\you\BadgeMaxxer
+  Installing Python requirements and runtime tools ...
+  Node.js/npm and FFmpeg are ready.
+  Launching BadgeMaxxer ...
 ```
 
 4. BadgeMaxxer starts by itself in the same window. Go on with [First start](#first-start).
 
 ### What the installer does
 
-1. It finds the newest release on GitHub and downloads its `SHA256SUMS` list. You can pick another version, see [A specific version](#a-specific-version).
-2. It looks for Python 3.9 or newer, in this order: `py -3`, `python`, `python3`.
-3. If there is none, it prints `Python 3.9 or newer not found, installing it with winget ...` and installs Python 3.12 with winget (`Python.Python.3.12`). This takes a minute or two.
-4. It downloads 10 files into `%USERPROFILE%\BadgeMaxxer` (for example `C:\Users\you\BadgeMaxxer`): BadgeMaxxer, Game Time, the Watcher, the streamer and the helper files in `lib`. Every file is checked against `SHA256SUMS` before anything is saved. If one file does not match, nothing is installed.
-5. It installs the Python packages that are missing into that Python: `websockets`, `davey` (0.2.0 or newer, an older one is upgraded) and `truststore` (only on Python 3.10 or newer). There is no virtual environment on Windows.
-6. It starts BadgeMaxxer in the same window.
+1. It resolves the current `main` commit in `flashhez777/BadgeMaxxer`. Set `BADGEMAXXER_TAG` before running the installer to install a specific branch, tag or commit instead.
+2. It reads that commit's Git tree and checks that all 15 required files exist, with exact sizes and Git blob IDs.
+3. It looks for Python 3.9 or newer, in this order: `py -3`, `python`, `python3`. If Python is missing and winget is available, it installs Python 3.12.
+4. It downloads the fork's files into `%USERPROFILE%\BadgeMaxxer` and verifies each file against the immutable Git blob ID before replacing the installed copy. If any download or integrity check fails, staged files are removed and the existing files are left in place.
+5. It runs `lib\auto_install.py --install-runtime-tools`. This installs the Python requirements from `requirements.txt`, then verifies or provisions Node.js/npm and FFmpeg. On Windows, Node.js and FFmpeg are downloaded as SHA-256-verified portable tools under `%LOCALAPPDATA%\BadgeMaxxer\tools`; PATH and `FFMPEG_PATH` are updated for the current user. This does not require UAC.
+6. It refreshes the current PowerShell process environment and starts BadgeMaxxer in the same window.
 
-The installer does **not** install Node.js or ffmpeg. BadgeMaxxer offers that the first time you start Streaming ([Streaming](#streaming)).
+The installer does not install a Discord bot or launch a Discord client. Runtime-tool downloads, caches and diagnostic logs are stored under the Windows temporary directory.
 
 ### Python and the Microsoft Store
 
@@ -188,7 +189,7 @@ While BadgeMaxxer runs, your Discord profile can show a BadgeMaxxer status (what
 
 ## Start BadgeMaxxer again
 
-The installer starts BadgeMaxxer with the Python it found (`py -3`, `python` or `python3`). If you have the Python launcher, use `py -3` in PowerShell, from any folder:
+The installer starts BadgeMaxxer with the Python it found (`py -3`, `python` or `python3`) after the local runtime tools have been installed and added to the current process environment. If you have the Python launcher, use `py -3` in PowerShell, from any folder:
 
 ```powershell
 py -3 "$env:USERPROFILE\BadgeMaxxer\BadgeMaxxer.py"
