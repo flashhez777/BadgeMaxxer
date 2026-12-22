@@ -6,8 +6,8 @@ REPO="badgemaxxer"
 TAG="${BADGEMAXXER_TAG:-}"
 RELEASES="https://github.com/$OWNER/$REPO/releases"
 DIR="${BADGEMAXXER_DIR:-$HOME/BadgeMaxxer}"
-FILES="BadgeMaxxer.py lib/secret_store.py lib/auto_install.py lib/tray.py lib/icon.png Watcher/stream_watcher.py Watcher/watcher_voice.py Watcher/watcher_common.py Streamer/Streamer.js Streamer/streamer_login.py Streamer/package.json GameTime/GameTime.py GameTime/StandIns.py GameTime/StandInsTermux.js Server/server.py"
-PACKAGES="websockets davey"
+FILES="BadgeMaxxer.py requirements.txt lib/secret_store.py lib/auto_install.py lib/tray.py lib/icon.png Watcher/stream_watcher.py Watcher/watcher_voice.py Watcher/watcher_common.py Streamer/Streamer.js Streamer/package.json GameTime/GameTime.py GameTime/StandIns.py GameTime/StandInsTermux.js Server/server.py"
+PACKAGES=""
 TOTAL_STEPS=4
 PENDING=0
 BAR_W=20
@@ -425,7 +425,7 @@ install_badgemaxxer() {
         return 1
     fi
     if is_termux; then
-        PACKAGES="websockets"
+        PACKAGES=""
     fi
     if "$DIR/.venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
         PACKAGES="$PACKAGES truststore"

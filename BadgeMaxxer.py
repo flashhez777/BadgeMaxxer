@@ -89,7 +89,8 @@ STREAMER_STATS = STREAMER_DIR / "streamer_stats.json"
 STREAMER_HANDOFF = STREAMER_DIR / "streamertoken_handoff.json"
 STREAMER_HANDOFF_TTL = 120.0
 STREAMER_HANDOFF_WAIT = 30.0
-STREAMER_PINS = {"@lng2004/discord.js-selfbot-v13": "3.7.2", "@dank074/discord-video-stream": "7.0.0"}
+# The previous user-account Go Live streamer has been retired.
+STREAMER_PINS = {}
 STREAMER_PACKAGES = tuple(STREAMER_PINS)
 STREAMER_NODE_MIN = (22, 18)
 STREAMER_GLIBC_MIN = (2, 38)
@@ -4905,138 +4906,13 @@ class ApplicationController:
             C.ok("install", f"installed {', '.join(need)}")
 
     def _streamer_preflight(self) -> str | None:
-        C = self.stream_console
-        if is_native_termux():
-            C.err("streamer", "the streamer does not run in plain Termux. Run these one by one: pkg install proot-distro, "
-                              "proot-distro install debian, proot-distro login debian, then run the install command again inside Debian "
-                              "(it is a separate install, you log in there once more)")
-            return None
-        if not STREAMER_SCRIPT.is_file():
-            C.warn("streamer", f"missing: {STREAMER_SCRIPT} (put Streamer.js in the Streamer folder next to BadgeMaxxer.py)")
-            return None
-        linux = sys.platform.startswith("linux")
-        arch = platform.machine() if linux or os.name == "nt" else ""
-        if arch.lower() in ("x86_64", "amd64", "aarch64", "arm64"):
-            arch = "32-bit" if linux and struct.calcsize("P") == 4 else ""
-            node = shutil.which("node") if linux and not arch else None
-            if node:
-                try:
-                    out = subprocess.run([node, "-p", "process.arch"], capture_output=True, text=True, timeout=15).stdout.strip()
-                except Exception:
-                    out = ""
-                arch = out if out in ("ia32", "arm") else ""
-        if arch:
-            C.err("streamer", f"the streamer needs a 64-bit system (x86_64 or arm64), this one is {arch}")
-            return None
-        if linux and is_musl():
-            C.err("streamer", "the streamer does not run on musl systems such as Alpine (its video library needs glibc), "
-                              "use a glibc distro like Debian 13 or Ubuntu 24.04")
-            return None
-        if sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64"):
-            try:
-                libc = (os.confstr("CS_GNU_LIBC_VERSION") or "").split()
-                glibc = tuple(int(x) for x in libc[1].split(".")[:2]) if len(libc) == 2 and libc[0] == "glibc" else ()
-            except (ValueError, OSError, IndexError):
-                glibc = ()
-            if glibc and glibc < STREAMER_GLIBC_MIN:
-                C.err("streamer", f"this system has glibc {glibc[0]}.{glibc[1]}, the streamer's WebRTC module needs glibc "
-                                  f"{STREAMER_GLIBC_MIN[0]}.{STREAMER_GLIBC_MIN[1]} or newer (Debian 13, Ubuntu 24.04, Fedora 39 or newer)")
-                return None
-        ff_env = os.environ.get("FFMPEG_PATH")
-        if ff_env:
-            try:
-                ff_runs = subprocess.run([ff_env, "-version"], capture_output=True, timeout=15).returncode == 0
-            except Exception:
-                ff_runs = False
-            if not ff_runs:
-                C.err("streamer", f"FFMPEG_PATH points to {ff_env}, which was not found or does not run. Fix or remove FFMPEG_PATH and run BadgeMaxxer again")
-                return None
-        self._ensure_system_deps()
-        node = shutil.which("node")
-        if not node:
-            C.err("streamer", f"Node.js was not found on PATH, install Node.js {STREAMER_NODE_MIN[0]}.{STREAMER_NODE_MIN[1]} or newer from https://nodejs.org and run BadgeMaxxer again")
-            return None
-        out, why = "", ""
-        try:
-            done = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=15)
-            out = done.stdout.strip()
-            if done.returncode:
-                why = next((line.strip() for line in (done.stderr or "").splitlines() if line.strip()), f"exit code {done.returncode}")
-            version = tuple(int(part) for part in out.lstrip("v").split(".")[:2])
-        except subprocess.TimeoutExpired:
-            why, version = "no answer within 15 seconds", ()
-        except OSError as exc:
-            why, version = exc.strerror or str(exc), ()
-        except Exception:
-            version = ()
-        if why:
-            C.err("streamer", f"Node.js at {node} does not start ({why}). Repair or reinstall Node.js and run BadgeMaxxer again")
-            return None
-        if version and version < STREAMER_NODE_MIN:
-            C.err("streamer", f"Node.js {out} is too old, the streamer needs Node.js {STREAMER_NODE_MIN[0]}.{STREAMER_NODE_MIN[1]} or newer")
-            return None
-
-        def pinned(package: str) -> bool:
-            try:
-                manifest = json.loads((STREAMER_DIR / "node_modules" / package / "package.json").read_text(encoding="utf-8"))
-                return manifest.get("version") == STREAMER_PINS[package]
-            except (OSError, ValueError, AttributeError):
-                return False
-
-        missing = [p for p in STREAMER_PACKAGES if not pinned(p)]
-        if missing:
-            npm = shutil.which("npm")
-            specs = [f"{p}@{STREAMER_PINS[p]}" for p in missing]
-            if not npm:
-                C.err("streamer", f"npm was not found, run in {STREAMER_DIR}: npm install {' '.join(specs)}")
-                return None
-            if not (STREAMER_DIR / "package-lock.json").is_file():
-                lock_cmd = [npm, "install", "--package-lock-only", "--ignore-scripts", "--prefix", str(STREAMER_DIR),
-                            "--no-audit", "--no-fund"]
-                if not (STREAMER_DIR / "package.json").is_file():
-                    lock_cmd += specs
-                try:
-                    run_with_loader("dependency list", lock_cmd, cwd=str(STREAMER_DIR), timeout=300, prefix="Resolving ")
-                except Exception:
-                    pass
-            cmd = [npm, "install", "--prefix", str(STREAMER_DIR), "--no-audit", "--no-fund"]
-            if not (STREAMER_DIR / "package.json").is_file():
-                cmd += specs
-            try:
-                result = run_with_loader(", ".join(missing), cmd, cwd=str(STREAMER_DIR), timeout=900)
-            except Exception as exc:
-                C.err("streamer", f"npm install failed: {exc}")
-                return None
-            if result.returncode != 0:
-                lines = [ln.strip() for ln in (result.stdout or "").splitlines() if ln.strip()]
-                errors = [ln for ln in lines if re.match(r"npm (error|ERR!)", ln) and "complete log" not in ln]
-                tail = (errors[:4] or lines[-3:])
-                C.err("streamer", f"npm install failed, run in {STREAMER_DIR}: npm install {' '.join(specs)}")
-                for line in tail:
-                    C.info(line)
-                return None
-            C.ok("streamer", f"installed {', '.join(missing)}")
-        ffmpeg = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
-        if not ffmpeg:
-            C.err("streamer", "ffmpeg was not found on PATH, the streamer needs it to make the video feed. Install it from https://ffmpeg.org/download.html and run BadgeMaxxer again")
-            return None
-        try:
-            ff_version = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, timeout=15).stdout.split("\n", 1)[0]
-        except Exception:
-            ff_version = ""
-        try:
-            encoders = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=15).stdout
-        except Exception:
-            encoders = ""
-        if encoders and " libx264 " not in encoders:
-            C.err("streamer", "this ffmpeg has no libx264 encoder, the stream needs it. Install a full ffmpeg build (Fedora: ffmpeg from "
-                              "RPM Fusion instead of ffmpeg-free, openSUSE: ffmpeg from Packman) and run BadgeMaxxer again")
-            return None
-        dev = re.match(r"ffmpeg version (N-\S+)", ff_version)
-        if dev:
-            C.warn("streamer", f"ffmpeg {dev.group(1)} is a development build, the stream usually fails with it. "
-                               "Install a release build of ffmpeg if the stream keeps restarting")
-        return node
+        self.stream_console.err(
+            "streamer",
+            "The legacy user-account Go Live streamer is retired. "
+            "Discord's official bot API cannot start a user's desktop Go Live screen share "
+            "or level user badges. See Bot/README.md for the supported bot runtime.",
+        )
+        return None
 
     def _open_streamer(self, args: Sequence[str] = ()):
         C = self.stream_console
@@ -5122,43 +4998,12 @@ class ApplicationController:
             return self.state.total_stream_hours_claimed, self.state.total_stream_sessions
 
     def _watcher_preflight(self):
-        C = self.stream_console
-        absent = [name for name in WATCHER_FILES if not (WATCHER_DIR / name).is_file()]
-        if absent:
-            C.warn("watcher", f"missing in {WATCHER_DIR}: {', '.join(absent)} (the watcher needs all of {', '.join(WATCHER_FILES)})")
-            return None
-        target = extract_account_snowflake(self.state.token)
-        if not target:
-            C.err("watcher", "could not read this account's id from the token")
-            return None
-        pip = "py -3 -m pip" if os.name == "nt" else f'"{sys.executable}" -m pip'
-        for package in WATCHER_PACKAGES:
-            usable = importlib.util.find_spec(package) is not None
-            if usable and package == "davey":
-                try:
-                    usable = subprocess.run([sys.executable, "-c", DAVEY_PROBE], capture_output=True, timeout=60).returncode == 0
-                except subprocess.SubprocessError:
-                    usable = False
-            if usable:
-                continue
-            if package == "davey" and os.name == "nt" and sysconfig.get_platform() == "win-arm64":
-                C.err("watcher", "the Watcher needs 64-bit x86 Python on Windows (davey has no build for Windows on ARM)")
-                return None
-            if package == "davey" and os.name == "nt" and sys.version_info < (3, 11):
-                C.err("watcher", "the Watcher needs Python 3.11 or newer on Windows (davey has no build for older Python)")
-                return None
-            if package == "davey" and is_native_termux():
-                C.err("watcher", "the Watcher does not run in plain Termux (davey has no Android build), "
-                                 "run it inside proot-distro Debian like the streamer")
-                return None
-            spec = "davey>=0.2.0" if package == "davey" else package
-            if not _install_package(spec):
-                hint = "use install.sh to set it up in a virtual environment" if SYSTEM_PYTHON_POSIX else f'run: {pip} install "{spec}"'
-                C.err("watcher", f"could not install {spec}, {hint}")
-                return None
-            C.ok("watcher", f"installed {package}")
-            importlib.invalidate_caches()
-        return target
+        self.stream_console.err(
+            "watcher",
+            "The legacy user-account Watcher is retired. The official bot runtime uses a bot account "
+            "and does not automate or log in as a normal Discord user. See Bot/README.md.",
+        )
+        return None
 
     def _open_watcher(self):
         C = self.stream_console
