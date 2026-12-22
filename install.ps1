@@ -3,7 +3,7 @@ $Repo = if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_REPO)) { $env:BAD
 $Tag = $env:BADGEMAXXER_TAG
 $Releases = "https://github.com/$Owner/$Repo/releases"
 $Dir = if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_DIR)) { [IO.Path]::GetFullPath($env:BADGEMAXXER_DIR) } else { Join-Path $env:USERPROFILE "BadgeMaxxer" }
-$Files = @("BadgeMaxxer.py", "lib/secret_store.py", "lib/auto_install.py", "lib/tray.py", "lib/icon.png", "Watcher/stream_watcher.py", "Watcher/watcher_voice.py", "Watcher/watcher_common.py", "Streamer/Streamer.js", "Streamer/streamer_login.py", "Streamer/package.json", "GameTime/GameTime.py", "GameTime/StandIns.py", "GameTime/StandInsTermux.js", "Server/server.py")
+$Files = @("BadgeMaxxer.py", "lib/secret_store.py", "lib/auto_install.py", "lib/tray.py", "lib/icon.png", "Watcher/stream_watcher.py", "Watcher/watcher_voice.py", "Watcher/watcher_common.py", "Streamer/Streamer.js", "Streamer/package.json", "GameTime/GameTime.py", "GameTime/StandIns.py", "GameTime/StandInsTermux.js", "Server/server.py")
 $Packages = @("websockets", "davey")
 $TotalSteps = 4
 $script:Pending = $false
@@ -152,6 +152,79 @@ function Get-RemoteSize($url) {
     return 0
 }
 
+function Convert-GitTreeToSizeMap($treeData) {
+    $sizes = @{}
+    if ($null -eq $treeData -or $null -eq $treeData.tree) {
+        return ,$sizes
+    }
+    foreach ($entry in @($treeData.tree)) {
+        if ($entry.type -eq "blob" -and $null -ne $entry.size) {
+            $path = [string]$entry.path
+            if (-not [string]::IsNullOrWhiteSpace($path)) {
+                $sizes[$path] = [long]$entry.size
+            }
+        }
+    }
+    return ,$sizes
+}
+
+function Get-TotalDownloadSize($files, $sizes) {
+    [long]$total = 0
+    foreach ($file in $files) {
+        if ($null -eq $sizes -or -not $sizes.ContainsKey([string]$file)) {
+            return [long]0
+        }
+        $total += [long]$sizes[[string]$file]
+    }
+    return [long]$total
+}
+
+function Get-MissingReleaseFiles($files, $expected) {
+    $missing = @()
+    foreach ($file in $files) {
+        if (-not $expected.ContainsKey([string]$file)) {
+            $missing += [string]$file
+        }
+    }
+    return ,$missing
+}
+
+function Get-RemoteSizes($ref, $files) {
+    $sizes = @{}
+    $response = $null
+    $reader = $null
+    try {
+        $escapedRef = [Uri]::EscapeDataString([string]$ref)
+        $apiUrl = "https://api.github.com/repos/$Owner/$Repo/git/trees/$escapedRef?recursive=1"
+        $request = [Net.HttpWebRequest]::Create($apiUrl)
+        $request.Method = "GET"
+        $request.UserAgent = "BadgeMaxxer-installer"
+        $request.Accept = "application/vnd.github+json"
+        $request.Timeout = 15000
+        $response = $request.GetResponse()
+        $reader = New-Object IO.StreamReader($response.GetResponseStream())
+        $treeData = ConvertFrom-Json -InputObject $reader.ReadToEnd()
+        $sizes = Convert-GitTreeToSizeMap $treeData
+    } catch {
+        $sizes = @{}
+    } finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $response) { $response.Close() }
+    }
+
+    # Git tree metadata normally provides every exact size in one request.
+    # Retain the HTTP header probe as a compatibility fallback for partial trees.
+    foreach ($file in $files) {
+        if (-not $sizes.ContainsKey([string]$file)) {
+            $fallbackSize = Get-RemoteSize "$Base/$file"
+            if ($fallbackSize -gt 0) {
+                $sizes[[string]$file] = [long]$fallbackSize
+            }
+        }
+    }
+    return ,$sizes
+}
+
 function Save-WithBar($url, $path, $doneBefore, $total, $name, $index, $count) {
     Write-Bar $doneBefore $total $name $index $count
     $request = [Net.HttpWebRequest]::Create($url)
@@ -235,6 +308,10 @@ function Install-BadgeMaxxer {
             }
         } catch { $expected.Clear() }
         if ($expected.Count -eq 0) { throw "SHA256SUMS of release $Ref is missing or unreadable. Check that the tag exists on $Releases and that github.com is reachable." }
+        $missingChecksums = @(Get-MissingReleaseFiles -Files $Files -Expected $expected)
+        if ($missingChecksums.Count -gt 0) {
+            throw "Release $Ref is missing SHA256SUMS entries for: $($missingChecksums -join ', '). The installer file list does not match this release."
+        }
     } catch {
         Write-Bad "Could not load release checksums, nothing was installed: $($_.Exception.Message)"
         return
@@ -269,15 +346,13 @@ function Install-BadgeMaxxer {
     $doneBytes = [long]0
     if ($interactive) {
         Write-Step "Measuring download size ..."
-        $unknown = $false
-        foreach ($file in $Files) {
-            $size = Get-RemoteSize "$Base/$file"
-            if ($size -le 0) { $unknown = $true }
-            $totalBytes += $size
+        $sizeMap = Get-RemoteSizes -Ref $Ref -Files $Files
+        $totalBytes = Get-TotalDownloadSize -Files $Files -Sizes $sizeMap
+        if ($totalBytes -gt 0) {
+            Write-Ok "Download size: $(Format-Mb $totalBytes) MB"
+        } else {
+            Write-Info "GitHub did not provide a complete size estimate; transferred MB will still be tracked."
         }
-        if ($unknown) { $totalBytes = 0 }
-        if ($totalBytes -gt 0) { Write-Ok "Download size: $(Format-Mb $totalBytes) MB" }
-        else { Write-Info "Download size unknown, showing downloaded MB only" }
         Set-Cursor $false
     }
 
@@ -349,4 +424,6 @@ function Install-BadgeMaxxer {
     & $py.Exe @($py.Pre) (Join-Path $Dir "BadgeMaxxer.py")
 }
 
-Install-BadgeMaxxer
+if ($env:BADGEMAXXER_TEST_MODE -ne "1") {
+    Install-BadgeMaxxer
+}
