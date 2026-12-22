@@ -1712,3 +1712,42 @@ cd ~/BadgeMaxxer/Streamer
 ```sh
 node Streamer.js
 ```
+
+## Discord profile authorization
+
+The **Inspect Discord Profile** menu uses Discord's documented OAuth2 authorization-code flow with PKCE and the `identify` scope. It does not use the legacy Discord user-session token from `session.json`.
+
+This requires your own Discord application:
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Copy its numeric **Application ID** (Client ID).
+3. In the application's OAuth2 redirect settings, add this exact redirect URI:
+
+   ```text
+   http://127.0.0.1:8765/callback
+   ```
+
+4. Configure the application as a public client that supports authorization-code PKCE. The profile flow requests only `identify`; it does not request guild, email, message, or activity scopes.
+5. Set the Client ID in the environment where BadgeMaxxer is launched.
+
+Windows PowerShell:
+
+```powershell
+$env:BADGEMAXXER_DISCORD_CLIENT_ID = "YOUR_DISCORD_APPLICATION_ID"
+$env:BADGEMAXXER_DISCORD_REDIRECT_URI = "http://127.0.0.1:8765/callback"
+py -3 "$env:USERPROFILE\BadgeMaxxer\BadgeMaxxer.py"
+```
+
+Linux or macOS:
+
+```sh
+export BADGEMAXXER_DISCORD_CLIENT_ID="YOUR_DISCORD_APPLICATION_ID"
+export BADGEMAXXER_DISCORD_REDIRECT_URI="http://127.0.0.1:8765/callback"
+python3 ~/BadgeMaxxer/BadgeMaxxer.py
+```
+
+The first profile inspection opens Discord in your browser. After approval, the app receives the authorization code on the local loopback listener, validates OAuth2 state and issuer, exchanges the code using PKCE, and requests `GET /api/v10/users/@me`. Access and refresh tokens are stored using the existing Windows DPAPI or Linux keyring secret store. No client secret is needed or saved for the public-client PKCE flow.
+
+A profile HTTP 401 triggers one refresh attempt; if the grant is no longer valid, BadgeMaxxer asks you to authorize again. A 403 indicates an authorization or application configuration problem, while 429 indicates rate limiting. The app does not print access tokens or refresh tokens.
+
+Discord's supported public User API returns basic identity information. It does not provide the undocumented `/users/{id}/profile` response or the private badge-progress data previously displayed by this menu. Those fields are therefore no longer requested or represented as available.
