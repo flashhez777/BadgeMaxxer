@@ -1,4 +1,4 @@
-""""Tests for the documented Discord OAuth2 read-only profile flow."""
+"""Tests for the documented Discord OAuth2 read-only profile flow."""
 
 import json
 import unittest
