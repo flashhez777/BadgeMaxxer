@@ -162,7 +162,7 @@ If Discord rejects the token here (`Discord rejected the account token (HTTP 401
 | Game Variety | [Game Variety](#game-variety) |
 | Streaming | [Streaming](#streaming) |
 | Start Watcher | [Watcher](#watcher) |
-| Inspect Discord Profile & Badges | Shows the account's name, ID and badges |
+| Inspect Discord Profile | Shows the account's name and ID using official OAuth2 `identify` authorization (requires a configured Discord application) |
 | Manage Accounts > Switch Account | Use another saved account |
 | Manage Accounts > Add Another Account | Log in with another Discord account and save it |
 | Manage Accounts > Forget Account | Remove a saved account with its stored token and its Mobile Stand-ins progress (`No, keep it` is preselected). An account the [server mode](server.md#several-accounts) streams with has to be removed there first |
@@ -408,7 +408,7 @@ To stop the Watcher press Ctrl+C, wait for `Stopped.`, then press Enter. Closing
 
 A second **Start Watcher** while one runs is refused: `The watcher is already running in another window.`
 
-To start the Watcher yourself, replace `YOUR_ACCOUNT_ID` with the ID of the streaming account (main menu > **Inspect Discord Profile & Badges** shows it):
+To start the Watcher yourself, replace `YOUR_ACCOUNT_ID` with the ID of the streaming account (main menu > **Inspect Discord Profile** shows it):
 
 ```powershell
 py -3 "$env:USERPROFILE\BadgeMaxxer\Watcher\stream_watcher.py" YOUR_ACCOUNT_ID

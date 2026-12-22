@@ -5,6 +5,7 @@ import atexit
 import base64
 import codecs
 import glob
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import os
 import platform
 import random
 import re
+import secrets
 import select
 import shlex
 import shutil
@@ -55,7 +57,7 @@ try:
 except ImportError:
     auto_install = None
 
-SECRET_FIELDS = ("token", "cookie", "analytics_token", "github_token", "fingerprint")
+SECRET_FIELDS = ("token", "cookie", "analytics_token", "github_token", "fingerprint", "discord_oauth_access_token", "discord_oauth_refresh_token")
 
 SYSTEM_PYTHON_POSIX = os.name != "nt" and sys.prefix == sys.base_prefix
 STARTUP_PATH = os.environ.get("PATH", "")
@@ -1837,6 +1839,10 @@ class AccountSessionState:
     stream_channel_id: str = ""
     stream_channel_name: str = ""
     stream_debug: bool = False
+    discord_oauth_access_token: str = ""
+    discord_oauth_refresh_token: str = ""
+    discord_oauth_expires_at: int = 0
+    discord_oauth_scopes: str = ""
 
     @classmethod
     def restore(cls) -> "AccountSessionState":
@@ -1873,6 +1879,12 @@ class AccountSessionState:
                     if not value and secret_store.is_protected(stored):
                         unreadable.add(key)
                     setattr(instance, key, value)
+                try:
+                    oauth_expiry = int(instance.discord_oauth_expires_at or 0)
+                    instance.discord_oauth_expires_at = max(0, oauth_expiry)
+                except (TypeError, ValueError, OverflowError):
+                    instance.discord_oauth_expires_at = 0
+                instance.discord_oauth_scopes = str(instance.discord_oauth_scopes or "")
                 instance._unreadable = unreadable
                 if migrate:
                     try:
@@ -1974,6 +1986,307 @@ def assemble_super_properties(signature_id: str, session_id: str) -> tuple[str, 
     serialized = json.dumps(properties_payload, separators=(",", ":")).encode("utf-8")
     return base64.b64encode(serialized).decode("ascii"), properties_payload
 
+
+
+class DiscordOAuthError(RuntimeError):
+    """A sanitized error from the supported Discord OAuth2 profile flow."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+DISCORD_OAUTH_AUTHORIZE_URL = "https://discord.com/oauth2/authorize"
+DISCORD_OAUTH_TOKEN_URL = "https://discord.com/api/v10/oauth2/token"
+DISCORD_OAUTH_PROFILE_URL = "https://discord.com/api/v10/users/@me"
+DISCORD_OAUTH_CALLBACK_DEFAULT = "http://127.0.0.1:8765/callback"
+
+
+def build_discord_oauth_authorization_url(
+    client_id: str, redirect_uri: str, state: str, verifier: str
+) -> str:
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).decode("ascii").rstrip("=")
+    query = urllib.parse.urlencode({
+        "response_type": "code",
+        "client_id": client_id,
+        "scope": "identify",
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return f"{DISCORD_OAUTH_AUTHORIZE_URL}?{query}"
+
+
+def discord_http_error_message(status: int, body: bytes | str, operation: str) -> str:
+    """Return useful status-specific guidance without exposing credentials or response dumps."""
+    if status == 401:
+        return (
+            f"Discord rejected OAuth2 authorization during {operation} (HTTP 401). "
+            "The grant may have expired, been revoked, or be missing the identify scope; "
+            "reauthorize the application."
+        )
+    if status == 403:
+        return (
+            f"Discord denied OAuth2 access during {operation} (HTTP 403). "
+            "Check the granted identify scope and application configuration."
+        )
+    if status == 429:
+        return f"Discord rate-limited {operation} (HTTP 429). Wait before retrying."
+    if status >= 500:
+        return f"Discord is temporarily unavailable during {operation} (HTTP {status})."
+    return f"Discord returned HTTP {status} during {operation}."
+
+
+def validate_discord_oauth_token_response(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise DiscordOAuthError("Discord returned an invalid OAuth2 token response.")
+    access_token = payload.get("access_token")
+    token_type = payload.get("token_type")
+    scopes = str(payload.get("scope") or "").split()
+    try:
+        expires_in = int(payload.get("expires_in") or 0)
+    except (TypeError, ValueError):
+        expires_in = 0
+    if not isinstance(access_token, str) or not access_token.strip():
+        raise DiscordOAuthError("Discord returned no OAuth2 access token.")
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
+        raise DiscordOAuthError("Discord returned an unsupported OAuth2 token type.")
+    if expires_in <= 0:
+        raise DiscordOAuthError("Discord returned an invalid OAuth2 token lifetime.")
+    if "identify" not in scopes:
+        raise DiscordOAuthError("Discord authorization did not grant the required identify scope.")
+    refresh_token = payload.get("refresh_token")
+    if refresh_token is not None and not isinstance(refresh_token, str):
+        raise DiscordOAuthError("Discord returned an invalid OAuth2 refresh token.")
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token or "",
+        "expires_in": expires_in,
+        "scope": " ".join(scopes),
+        "token_type": "Bearer",
+    }
+
+
+def _discord_oauth_token_request(client_id: str, form: dict[str, str], operation: str) -> dict[str, Any]:
+    fields = {"client_id": client_id, **form}
+    request = urllib.request.Request(
+        DISCORD_OAUTH_TOKEN_URL,
+        data=urllib.parse.urlencode(fields).encode("utf-8"),
+        headers={
+            "content-type": "application/x-www-form-urlencoded",
+            "accept": "application/json",
+            "user-agent": f"BadgeMaxxer/{APP_VERSION}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise DiscordOAuthError(discord_http_error_message(exc.code, exc.read(), operation), exc.code) from exc
+    except (OSError, TimeoutError) as exc:
+        raise DiscordOAuthError(f"Could not reach Discord during {operation}: {getattr(exc, 'reason', exc)}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DiscordOAuthError(f"Discord returned an unreadable response during {operation}.") from exc
+    return validate_discord_oauth_token_response(payload)
+
+
+def exchange_discord_oauth_code(
+    client_id: str, code: str, redirect_uri: str, verifier: str
+) -> dict[str, Any]:
+    return _discord_oauth_token_request(
+        client_id,
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+        "authorization-code exchange",
+    )
+
+
+def refresh_discord_oauth_token(client_id: str, refresh_token: str) -> dict[str, Any]:
+    return _discord_oauth_token_request(
+        client_id,
+        {"grant_type": "refresh_token", "refresh_token": refresh_token},
+        "refresh-token exchange",
+    )
+
+
+def fetch_discord_oauth_profile(access_token: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        DISCORD_OAUTH_PROFILE_URL,
+        headers={
+            "authorization": f"Bearer {access_token}",
+            "accept": "application/json",
+            "user-agent": f"BadgeMaxxer/{APP_VERSION}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise DiscordOAuthError(discord_http_error_message(exc.code, exc.read(), "profile lookup"), exc.code) from exc
+    except (OSError, TimeoutError) as exc:
+        raise DiscordOAuthError(f"Could not reach Discord during profile lookup: {getattr(exc, 'reason', exc)}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DiscordOAuthError("Discord returned an unreadable profile response.") from exc
+    if not isinstance(payload, dict) or not payload.get("id") or not payload.get("username"):
+        raise DiscordOAuthError("Discord returned an incomplete current-user profile.")
+    return payload
+
+
+def authorize_discord_profile(terminal, client_id: str, redirect_uri: str) -> dict[str, Any]:
+    """Run a loopback OAuth2 authorization-code flow with PKCE and validate state/issuer."""
+    import http.server
+
+    parsed = urllib.parse.urlsplit(redirect_uri)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in ("127.0.0.1", "localhost")
+        or not parsed.port
+        or not parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise DiscordOAuthError(
+            "The OAuth2 redirect URI must be a registered loopback URI such as "
+            "http://127.0.0.1:8765/callback."
+        )
+
+    verifier = secrets.token_urlsafe(64)
+    state = secrets.token_urlsafe(32)
+    result: dict[str, str] = {}
+    completed = threading.Event()
+    callback_path = parsed.path
+
+    class CallbackHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            request_url = urllib.parse.urlsplit(self.path)
+            query = urllib.parse.parse_qs(request_url.query)
+            message = "Authorization failed. Return to BadgeMaxxer and try again."
+            status = 400
+            finish_flow = False
+            if request_url.path == callback_path:
+                returned_state = (query.get("state") or [""])[0]
+                issuer = (query.get("iss") or [""])[0]
+                error = (query.get("error") or [""])[0]
+                code = (query.get("code") or [""])[0]
+                if not secrets.compare_digest(returned_state, state):
+                    message = "This callback did not match the active authorization request. Return to Discord and try again."
+                elif issuer != "https://discord.com":
+                    result["error"] = "Discord OAuth2 issuer validation failed; authorization was not accepted."
+                    finish_flow = True
+                elif error:
+                    result["error"] = f"Discord authorization was not completed ({error})."
+                    finish_flow = True
+                elif code:
+                    result["code"] = code
+                    message = "Authorization completed. You can close this browser tab and return to BadgeMaxxer."
+                    status = 200
+                    finish_flow = True
+                else:
+                    result["error"] = "Discord returned no authorization code."
+                    finish_flow = True
+            body = message.encode("utf-8")
+            self.send_response(status)
+            self.send_header("content-type", "text/plain; charset=utf-8")
+            self.send_header("cache-control", "no-store")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            if finish_flow:
+                completed.set()
+
+    try:
+        server = http.server.ThreadingHTTPServer((parsed.hostname, parsed.port), CallbackHandler)
+    except OSError as exc:
+        raise DiscordOAuthError(
+            f"Could not start the local OAuth2 callback listener on {parsed.hostname}:{parsed.port}: {exc}"
+        ) from exc
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        auth_url = build_discord_oauth_authorization_url(client_id, redirect_uri, state, verifier)
+        terminal.log("Opening Discord authorization for read-only profile access (identify scope)...")
+        opened = can_open_browser() and webbrowser.open(auth_url)
+        if not opened:
+            terminal.log("Open this Discord authorization URL in your browser:")
+            terminal.log(auth_url)
+        deadline = time.monotonic() + 300
+        while not completed.wait(0.25) and time.monotonic() < deadline:
+            pass
+        if not completed.is_set():
+            raise DiscordOAuthError("Discord authorization timed out after five minutes.")
+        if result.get("error"):
+            raise DiscordOAuthError(result["error"])
+        return exchange_discord_oauth_code(client_id, result["code"], redirect_uri, verifier)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _save_discord_oauth_tokens(state: AccountSessionState, payload: dict[str, Any]) -> None:
+    state.discord_oauth_access_token = payload["access_token"]
+    state.discord_oauth_refresh_token = payload.get("refresh_token") or state.discord_oauth_refresh_token
+    state.discord_oauth_expires_at = int(time.time()) + int(payload["expires_in"])
+    state.discord_oauth_scopes = str(payload.get("scope") or "identify")
+    state.persist()
+
+
+def _refresh_discord_profile_authorization(state: AccountSessionState, client_id: str) -> bool:
+    if not state.discord_oauth_refresh_token:
+        return False
+    try:
+        payload = refresh_discord_oauth_token(client_id, state.discord_oauth_refresh_token)
+    except DiscordOAuthError as exc:
+        if exc.status in (400, 401):
+            state.discord_oauth_access_token = ""
+            state.discord_oauth_refresh_token = ""
+            state.discord_oauth_expires_at = 0
+            state.discord_oauth_scopes = ""
+            state.persist()
+            return False
+        raise
+    _save_discord_oauth_tokens(state, payload)
+    return True
+
+
+def get_discord_oauth_profile(state: AccountSessionState, terminal) -> dict[str, Any]:
+    client_id = os.environ.get("BADGEMAXXER_DISCORD_CLIENT_ID", "").strip()
+    if not client_id or not client_id.isdecimal():
+        raise DiscordOAuthError(
+            "Official Discord profile access is not configured. Set BADGEMAXXER_DISCORD_CLIENT_ID "
+            "to your Discord application's numeric Client ID."
+        )
+    redirect_uri = os.environ.get(
+        "BADGEMAXXER_DISCORD_REDIRECT_URI", DISCORD_OAUTH_CALLBACK_DEFAULT
+    ).strip()
+    token = state.discord_oauth_access_token
+    if not token or state.discord_oauth_expires_at <= int(time.time()) + 60:
+        if not _refresh_discord_profile_authorization(state, client_id):
+            payload = authorize_discord_profile(terminal, client_id, redirect_uri)
+            _save_discord_oauth_tokens(state, payload)
+        token = state.discord_oauth_access_token
+    try:
+        return fetch_discord_oauth_profile(token)
+    except DiscordOAuthError as exc:
+        if exc.status != 401:
+            raise
+        if _refresh_discord_profile_authorization(state, client_id):
+            return fetch_discord_oauth_profile(state.discord_oauth_access_token)
+        payload = authorize_discord_profile(terminal, client_id, redirect_uri)
+        _save_discord_oauth_tokens(state, payload)
+        return fetch_discord_oauth_profile(state.discord_oauth_access_token)
 
 class TokenRejected(RuntimeError):
     pass
@@ -4737,57 +5050,26 @@ class ApplicationController:
 
     def inspect_profile(self) -> None:
         T = self.terminal
-        if not self.state.token:
-            T.failure("auth", "No user token configured.")
-            self._pause("continue")
-            return
-
-        T.log("Retrieving profile data from Discord...")
-        uid = extract_account_snowflake(self.state.token)
-        encoded_props = self.runtime_context.encoded_properties if self.runtime_context else ""
-        if not uid:
-            try:
-                probe_request = urllib.request.Request(
-                    REST_IDENTITY_URL,
-                    headers={
-                        "authorization": self.state.token,
-                        "user-agent": USER_AGENT_IDENTIFIER,
-                        "x-super-properties": encoded_props,
-                    },
-                )
-                with urllib.request.urlopen(probe_request, timeout=10) as resp:
-                    uid = json.loads(resp.read().decode("utf-8")).get("id", "")
-            except Exception:
-                pass
-
-        if not uid:
-            T.failure("profile", f"Could not read the account ID, check the token in '{CREDENTIALS_PATH}' and the internet connection.")
-            self._pause("continue")
-            return
-
-        target_url = f"{DISCORD_USERS_API}/{uid}/profile?with_mutual_guilds=false&with_mutual_friends_count=false"
+        T.log("Retrieving your Discord profile through official OAuth2...")
         try:
-            profile_payload = self._discord_get(target_url, encoded_props)
-            user_obj = profile_payload.get("user", {})
-            badges_list = profile_payload.get("badges", [])
-            T.separator()
-            user_handle = user_obj.get("username", "Unknown")
-            global_name = user_obj.get("global_name")
+            user_obj = get_discord_oauth_profile(self.state, T)
+            user_handle = str(user_obj.get("username") or "Unknown")
+            global_name = str(user_obj.get("global_name") or "")
             display_name = f"{global_name} (@{user_handle})" if global_name else f"@{user_handle}"
-            T.success("account", f"{display_name} · ID: {uid}")
-
-            if badges_list:
-                T.log(f"Profile Badges ({len(badges_list)}):")
-                for badge in badges_list:
-                    bid = badge.get("id", "badge")
-                    desc = badge.get("description", "")
-                    T.log(f"  {T.COLOR_PRIMARY}•{T.COLOR_RESET} {T.COLOR_TEXT}{bid}{T.COLOR_RESET}: {desc}")
-            else:
-                T.log("No public badges equipped on profile.")
-            self._show_badge_progress(encoded_props)
+            T.separator()
+            T.success("account", f"{display_name} · ID: {user_obj['id']}")
+            avatar = user_obj.get("avatar")
+            if avatar:
+                T.log(f"Avatar hash: {avatar}")
+            T.log(
+                "Read-only profile access uses Discord's documented identify scope. "
+                "The supported public API does not expose the private profile-badges "
+                "or internal badge-progress endpoints used by the previous viewer."
+            )
+        except DiscordOAuthError as exc:
+            T.failure("profile", str(exc))
         except Exception as exc:
-            T.failure("profile", f"Failed to retrieve profile: {exc}")
-
+            T.failure("profile", f"Unexpected profile error ({type(exc).__name__}).")
         self._pause("continue")
 
     def _discord_get(self, url: str, encoded_props: str):
