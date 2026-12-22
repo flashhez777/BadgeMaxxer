@@ -1,9 +1,31 @@
-$Owner  = "ItzMeShadow999"
-$Repo   = "badgemaxxer"
-$Tag    = $env:BADGEMAXXER_TAG
+$Owner = if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_OWNER)) { $env:BADGEMAXXER_OWNER.Trim() } else { "ItzMeShadow999" }
+$Repo = if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_REPO)) { $env:BADGEMAXXER_REPO.Trim() } else { "badgemaxxer" }
+$Tag = $env:BADGEMAXXER_TAG
+$SourceRef = $env:BADGEMAXXER_REF
 $Releases = "https://github.com/$Owner/$Repo/releases"
-$Dir    = Join-Path $env:USERPROFILE "BadgeMaxxer"
-$Files  = @("BadgeMaxxer.py", "lib/secret_store.py", "lib/auto_install.py", "lib/tray.py", "lib/icon.png", "Watcher/stream_watcher.py", "Watcher/watcher_voice.py", "Watcher/watcher_common.py", "Streamer/Streamer.js", "Streamer/package.json", "GameTime/GameTime.py", "GameTime/StandIns.py", "GameTime/StandInsTermux.js", "Server/server.py")
+$Files = @("BadgeMaxxer.py", "lib/secret_store.py", "lib/auto_install.py", "lib/tray.py", "lib/icon.png", "Watcher/stream_watcher.py", "Watcher/watcher_voice.py", "Watcher/watcher_common.py", "Streamer/Streamer.js", "Streamer/streamer_login.py", "Streamer/package.json", "GameTime/GameTime.py", "GameTime/StandIns.py", "GameTime/StandInsTermux.js", "Server/server.py")
+
+# A local checkout is updated in place so session.json stays beside BadgeMaxxer.py.
+# BADGEMAXXER_DIR can explicitly select a different installation directory.
+function Resolve-InstallDirectory {
+    if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_DIR)) {
+        return [IO.Path]::GetFullPath($env:BADGEMAXXER_DIR)
+    }
+    $current = (Get-Location).Path
+    if (Test-Path -LiteralPath (Join-Path $current "BadgeMaxxer.py") -PathType Leaf) {
+        return [IO.Path]::GetFullPath($current)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot "BadgeMaxxer.py") -PathType Leaf)) {
+        return [IO.Path]::GetFullPath($PSScriptRoot)
+    }
+    return Join-Path $env:USERPROFILE "BadgeMaxxer"
+}
+
+$Dir = Resolve-InstallDirectory
+$script:SourceCommitSha = ""
+$script:SourceTreeEntries = @{}
+$script:UseGitTreeHashes = -not [string]::IsNullOrWhiteSpace($SourceRef)
 $Packages = @("websockets", "davey")
 $TotalSteps = 4
 $script:Pending = $false
@@ -61,7 +83,7 @@ function Write-FileOk($index, $total, $name, $hash) {
     Write-Host "  ok" -NoNewline -ForegroundColor Green
     Write-Host ("  {0,2}/{1}  " -f $index, $total) -NoNewline -ForegroundColor DarkGray
     Write-Host ("{0,-28} " -f $name) -NoNewline
-    Write-Host "sha256 $hash..." -ForegroundColor DarkGray
+    Write-Host "hash   $hash..." -ForegroundColor DarkGray
 }
 
 $script:Utf = $true
@@ -89,6 +111,83 @@ function Format-Size($bytes) {
 }
 function Format-Mb($bytes) {
     return ($bytes / 1MB).ToString("0.00", [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Test-SessionStateFile([string]$path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try {
+        $state = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        if ($null -eq $state -or $state -is [array] -or $state -is [string]) { return $false }
+        return (-not [string]::IsNullOrWhiteSpace([string]$state.token) -or
+                -not [string]::IsNullOrWhiteSpace([string]$state.github_token))
+    } catch { return $false }
+}
+
+function Preserve-SessionState {
+    param([Parameter(Mandatory = $true)][string]$InstallDirectory, [string[]]$CandidatePaths = @())
+    $target = [IO.Path]::GetFullPath((Join-Path $InstallDirectory "session.json"))
+    if (Test-Path -LiteralPath $target -PathType Leaf) {
+        if (Test-SessionStateFile $target) {
+            Write-Info "Existing Discord/GitHub session found and will be kept."
+        } else {
+            Write-Info "Existing session.json is unreadable or has no saved token; leaving it untouched."
+        }
+        return $target
+    }
+    if ($CandidatePaths.Count -eq 0) {
+        $current = (Get-Location).Path
+        $CandidatePaths = @((Join-Path $current "session.json"))
+        if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+            $CandidatePaths += (Join-Path $PSScriptRoot "session.json")
+        }
+        $CandidatePaths += (Join-Path (Join-Path $env:USERPROFILE "BadgeMaxxer") "session.json")
+    }
+    $seen = @{}
+    foreach ($candidate in $CandidatePaths) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        try { $source = [IO.Path]::GetFullPath($candidate) } catch { continue }
+        if ($source -eq $target -or $seen.ContainsKey($source)) { continue }
+        $seen[$source] = $true
+        if (-not (Test-SessionStateFile $source)) { continue }
+        try {
+            New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
+            Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop | Out-Null
+            if (-not (Test-SessionStateFile $target)) { throw "the copied session failed validation" }
+            $user = $env:USERNAME
+            if (-not [string]::IsNullOrWhiteSpace($user)) {
+                $who = if ($env:USERDOMAIN) { "$($env:USERDOMAIN)\$user" } else { $user }
+                try { & icacls.exe $target /inheritance:r /grant:r ("{0}:F" -f $who) | Out-Null } catch {}
+            }
+            Write-Ok "Restored saved session.json from $source"
+            return $target
+        } catch {
+            Write-Info "Could not copy the existing session from $source; the source was left unchanged."
+        }
+    }
+    return $null
+}
+
+function Parse-Sha256Line([string]$line) {
+    $match = [regex]::Match($line, '^(?<hash>[0-9a-fA-F]{64})\s+\*?(?<file>.+?)\s*$')
+    if (-not $match.Success) { return $null }
+    return [pscustomobject]@{
+        Hash = $match.Groups["hash"].Value.ToLowerInvariant()
+        File = $match.Groups["file"].Value
+    }
+}
+
+function Get-GitBlobSha1([string]$path) {
+    $content = [IO.File]::ReadAllBytes($path)
+    $header = [Text.Encoding]::ASCII.GetBytes(("blob " + $content.Length) + [char]0)
+    $payload = New-Object byte[] ($header.Length + $content.Length)
+    [Buffer]::BlockCopy($header, 0, $payload, 0, $header.Length)
+    [Buffer]::BlockCopy($content, 0, $payload, $header.Length, $content.Length)
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try {
+        return (($sha.ComputeHash($payload) | ForEach-Object { $_.ToString("x2") }) -join "")
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 $script:Frame = 0
@@ -197,6 +296,39 @@ function Find-Python {
 }
 
 function Resolve-Tag {
+    if (-not [string]::IsNullOrWhiteSpace($SourceRef)) {
+        if ($SourceRef -notmatch '^[A-Za-z0-9._/-]+$' -or $SourceRef -match '(^|/)\.\.?(/|$)') {
+            throw "invalid BADGEMAXXER_REF '$SourceRef'"
+        }
+        if ($Owner -notmatch '^[A-Za-z0-9-]+$' -or $Repo -notmatch '^[A-Za-z0-9._-]+$') {
+            throw "invalid GitHub owner or repository name"
+        }
+        try {
+            $headers = @{ "User-Agent" = "BadgeMaxxer-installer"; "Accept" = "application/vnd.github+json" }
+            $encodedRef = [uri]::EscapeDataString($SourceRef)
+            # Use the sha query parameter so branch names containing "/" resolve correctly.
+            $commits = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Owner/$Repo/commits?sha=$encodedRef&per_page=1" -Headers $headers -ErrorAction Stop
+            $commit = $commits | Select-Object -First 1
+            if (-not $commit -or -not $commit.sha -or -not $commit.commit.tree.sha) { throw "GitHub returned no commit for the selected ref" }
+            $tree = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Owner/$Repo/git/trees/$($commit.commit.tree.sha)?recursive=1" -Headers $headers -ErrorAction Stop
+            if ($tree.truncated) { throw "GitHub returned a truncated repository tree" }
+            $script:SourceCommitSha = [string]$commit.sha
+            $script:SourceTreeEntries = @{}
+            foreach ($entry in $tree.tree) {
+                if ($entry.type -eq "blob") {
+                    $script:SourceTreeEntries[[string]$entry.path] = [string]$entry.sha
+                }
+            }
+            foreach ($file in $Files) {
+                if (-not $script:SourceTreeEntries.ContainsKey($file)) {
+                    throw "the selected Git ref does not contain required file '$file'"
+                }
+            }
+            return $SourceRef
+        } catch {
+            throw "could not resolve or inspect $Owner/$Repo at '$SourceRef' ($($_.Exception.GetBaseException().Message))"
+        }
+    }
     if ($Tag) { return $Tag }
     try {
         $request = [Net.WebRequest]::Create("$Releases/latest")
@@ -220,28 +352,39 @@ function Install-BadgeMaxxer {
 
     Write-Header
 
-    Write-Section 1 "Resolving release"
+    Write-Section 1 "Resolving source"
     $sumsTemp = Join-Path ([IO.Path]::GetTempPath()) ("BadgeMaxxer-SHA256SUMS-" + [Guid]::NewGuid().ToString("N"))
     $expected = @{}
     try {
         $Ref = Resolve-Tag
-        if ($Ref -notmatch '^[A-Za-z0-9._-]+$') { throw "invalid release tag '$Ref'" }
-        $Base = "https://raw.githubusercontent.com/$Owner/$Repo/$Ref"
-        Write-Step "Release $Ref, fetching SHA256SUMS ..."
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$Releases/download/$Ref/SHA256SUMS" -OutFile $sumsTemp
-            foreach ($line in Get-Content -Path $sumsTemp) {
-                if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') { $expected[$Matches[2]] = $Matches[1].ToLower() }
-            }
-        } catch { $expected.Clear() }
-        if ($expected.Count -eq 0) { throw "SHA256SUMS of release $Ref is missing or unreadable. Check that the tag exists on $Releases and that github.com is reachable." }
+        if ($script:UseGitTreeHashes) {
+            $Base = "https://raw.githubusercontent.com/$Owner/$Repo/$($script:SourceCommitSha)"
+            Write-Step "Fork source $Owner/$Repo@$Ref (commit $($script:SourceCommitSha.Substring(0, 12))), verifying Git blob IDs ..."
+            foreach ($file in $Files) { $expected[$file] = $script:SourceTreeEntries[$file] }
+        } else {
+            if ($Ref -notmatch '^[A-Za-z0-9._-]+$') { throw "invalid release tag '$Ref'" }
+            $Base = "https://raw.githubusercontent.com/$Owner/$Repo/$Ref"
+            Write-Step "Release $Ref, fetching SHA256SUMS ..."
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$Releases/download/$Ref/SHA256SUMS" -OutFile $sumsTemp
+                foreach ($line in Get-Content -Path $sumsTemp) {
+                    $entry = Parse-Sha256Line $line
+                    if ($entry) { $expected[$entry.File] = $entry.Hash }
+                }
+            } catch { $expected.Clear() }
+            if ($expected.Count -eq 0) { throw "SHA256SUMS of release $Ref is missing or unreadable. Check that the tag exists on $Releases and that github.com is reachable." }
+        }
     } catch {
-        Write-Bad "Could not load release checksums, nothing was installed: $($_.Exception.Message)"
+        Write-Bad "Could not resolve or verify the source, nothing was installed: $($_.Exception.Message)"
         return
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $sumsTemp
     }
-    Write-Ok "Release $Ref, checksums loaded"
+    if ($script:UseGitTreeHashes) {
+        Write-Ok "Fork source pinned to commit $($script:SourceCommitSha.Substring(0, 12))"
+    } else {
+        Write-Ok "Release $Ref, SHA256SUMS loaded"
+    }
 
     Write-Section 2 "Checking Python"
     $py = Find-Python
@@ -263,6 +406,14 @@ function Install-BadgeMaxxer {
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir "lib") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir "Streamer") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir "GameTime") | Out-Null
+
+    $session = Preserve-SessionState -InstallDirectory $Dir
+    if (-not $session) {
+        Write-Info "No saved session found; first-run GitHub/Discord authorization may be required."
+    }
+    if ($Files -contains "session.json") {
+        throw "session.json must never be in the installer download list."
+    }
 
     $interactive = Test-Interactive
     $totalBytes = [long]0
@@ -294,9 +445,9 @@ function Install-BadgeMaxxer {
                 Invoke-WebRequest -UseBasicParsing -Uri "$Base/$file" -OutFile $temp
             }
             $doneBytes += (Get-Item -Path $temp).Length
-            $actual = (Get-FileHash -Algorithm SHA256 -Path $temp).Hash.ToLower()
-            if (-not $expected.ContainsKey($file)) { throw "no checksum listed for $file in SHA256SUMS" }
-            if ($actual -ne $expected[$file]) { throw "checksum mismatch (expected $($expected[$file]), got $actual)" }
+            $actual = if ($script:UseGitTreeHashes) { Get-GitBlobSha1 $temp } else { (Get-FileHash -Algorithm SHA256 -Path $temp).Hash.ToLower() }
+            if (-not $expected.ContainsKey($file)) { throw "no integrity hash listed for $file" }
+            if ($actual -ne $expected[$file]) { throw "integrity check failed (expected $($expected[$file]), got $actual)" }
             Write-FileOk $index $Files.Count $file $actual.Substring(0, 16)
             if ($interactive) {
                 Write-Bar $doneBytes $totalBytes "" ($index + 1) $Files.Count
@@ -315,7 +466,7 @@ function Install-BadgeMaxxer {
         Move-Item -Force -Path "$target.download" -Destination $target
     }
     Write-Ok "$($Files.Count) files saved to $Dir"
-    Write-Info "Your session.json is never touched"
+    Write-Info "session.json is excluded from downloads and existing saved credentials were preserved."
 
     Write-Section 4 "Preparing Python packages"
     & $py.Exe @($py.Pre) -c "import sys; sys.exit(sys.version_info < (3, 10))" 2>&1 | Out-Null
@@ -349,4 +500,6 @@ function Install-BadgeMaxxer {
     & $py.Exe @($py.Pre) (Join-Path $Dir "BadgeMaxxer.py")
 }
 
-Install-BadgeMaxxer
+if ($env:BADGEMAXXER_TEST_MODE -ne "1") {
+    Install-BadgeMaxxer
+}

@@ -34,7 +34,7 @@ jobs:
           fi
           listed=$(printf '%s\n%s\n' "$sh_files" "$ps_files" | sort -u)
           summed=$(cut -d ' ' -f 3- SHA256SUMS | sort)
-          code=$(git ls-files '*.py' '*.js' | sort)
+          code=$(git ls-files '*.py' '*.js' | grep -v '^tests/' | sort)
           fail=0
           for f in $(comm -13 <(echo "$sh_files") <(echo "$ps_files")); do
             echo "::error::$f is listed in install.ps1 (\$Files) but not in install.sh (FILES), add it to FILES"; fail=1
