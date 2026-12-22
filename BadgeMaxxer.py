@@ -1879,6 +1879,12 @@ class AccountSessionState:
                     if not value and secret_store.is_protected(stored):
                         unreadable.add(key)
                     setattr(instance, key, value)
+                try:
+                    oauth_expiry = int(instance.discord_oauth_expires_at or 0)
+                    instance.discord_oauth_expires_at = max(0, oauth_expiry)
+                except (TypeError, ValueError, OverflowError):
+                    instance.discord_oauth_expires_at = 0
+                instance.discord_oauth_scopes = str(instance.discord_oauth_scopes or "")
                 instance._unreadable = unreadable
                 if migrate:
                     try:
