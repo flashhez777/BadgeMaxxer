@@ -306,8 +306,10 @@ function Resolve-Tag {
         try {
             $headers = @{ "User-Agent" = "BadgeMaxxer-installer"; "Accept" = "application/vnd.github+json" }
             $encodedRef = [uri]::EscapeDataString($SourceRef)
-            $commit = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Owner/$Repo/commits/$encodedRef" -Headers $headers -ErrorAction Stop
-            if (-not $commit.sha -or -not $commit.commit.tree.sha) { throw "GitHub returned an incomplete commit" }
+            # Use the sha query parameter so branch names containing "/" resolve correctly.
+            $commits = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Owner/$Repo/commits?sha=$encodedRef&per_page=1" -Headers $headers -ErrorAction Stop
+            $commit = $commits | Select-Object -First 1
+            if (-not $commit -or -not $commit.sha -or -not $commit.commit.tree.sha) { throw "GitHub returned no commit for the selected ref" }
             $tree = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Owner/$Repo/git/trees/$($commit.commit.tree.sha)?recursive=1" -Headers $headers -ErrorAction Stop
             if ($tree.truncated) { throw "GitHub returned a truncated repository tree" }
             $script:SourceCommitSha = [string]$commit.sha
