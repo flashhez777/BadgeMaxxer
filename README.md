@@ -42,7 +42,7 @@ BadgeMaxxer levels three Discord profile badges from a menu in the terminal:
 | Game Variety | Supported | Short sessions across the whole catalog of games Discord detects. |
 | Go Live Streaming | Supported | A real Go Live in a voice channel, in its own window. Hours count while someone else is in the channel. |
 
-Badge progress usually syncs within 24 to 48 hours. The profile inspector separately displays basic account identity through Discord OAuth2.
+Badge progress usually syncs within 24 to 48 hours. BadgeMaxxer also lists the badges on your profile.
 
 ## Disclaimer
 
@@ -147,7 +147,7 @@ Close BadgeMaxxer, the Watcher and the streamer, then run the install command ag
 - **Streaming**: real Go Live run by `Streamer/Streamer.js` (Node.js) in its own window. The stream shows a BadgeMaxxer card, or `Streamer/assets/video.mp4` with the card on top if you put a video there. The Streaming menu shows your Streaming tier and keeps the stream settings for the account: stream for a set time (to the next tier, until you stop it, or a number of minutes), or in rounds of hours on and a break (three fixed ones, or your own). The default is 10 hours on, 30 min break. The voice channel is Auto unless you enter a channel ID or link there or pick one of your servers. Start streaming opens the streamer with them. For a set time it first asks how long, the streamer itself asks nothing.
 - **Level up all**: asks for Game Variety and Streaming up front, then runs them in order. Streaming goes to the next tier with the break and the voice channel from the Streaming menu. Game Time is not part of it, run it from its own menu.
 - **Start Watcher**: opens the Watcher on a second account (an alt). It joins your stream's voice channel and watches the stream, so the hours count. While it watches, the alt shows the BadgeMaxxer bio and status, its own come back when the Watcher stops ([details](docs/streaming.md#the-alts-bio-and-status)).
-- **Inspect Discord Profile**: reads your basic profile through Discord's documented OAuth2 `identify` scope. It uses a separate read-only authorization; the public API does not expose private profile-badge or internal badge-progress data. Configure `BADGEMAXXER_DISCORD_CLIENT_ID` and the loopback redirect URI as described in [profile authorization](docs/troubleshooting.md#discord-profile-authorization).
+- **Inspect Discord Profile & Badges**: lists the badges on your profile and your progress on the level badges.
 - **Tray icon (Linux desktops)**: while the main menu runs, an icon shows the account, whether its streamer runs and your badge progress, with **Stop stream** and **Quit BadgeMaxxer** in its menu. Set `BADGEMAXXER_NO_TRAY=1` to turn it off ([details](docs/linux.md#tray-icon)).
 - **Server mode (Linux)**: the streamer runs 24/7 on a server or VPS, see [Server mode](#server-mode-linux).
 
@@ -162,7 +162,7 @@ Move with the arrow keys (or k and j), Enter selects, Esc or q goes back (in the
 | Game Variety | Short sessions across many games |
 | Streaming | Settings and start for a headless Go Live in a voice channel |
 | Start Watcher | Opens the Watcher on an alt account in a new window or tab |
-| Inspect Discord Profile | Shows basic account identity through official OAuth2 authorization |
+| Inspect Discord Profile & Badges | Shows the badges on your profile |
 | Manage Accounts > Switch Account | Use another saved account |
 | Manage Accounts > Add Another Account | Log in with another Discord account and save it |
 | Manage Accounts > Forget Account | Removes a saved account with its stored token and its Mobile Stand-ins progress |
