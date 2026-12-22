@@ -352,7 +352,7 @@ function Install-BadgeMaxxer {
 
     Write-Header
 
-    Write-Section 1 "Resolving release"
+    Write-Section 1 "Resolving source"
     $sumsTemp = Join-Path ([IO.Path]::GetTempPath()) ("BadgeMaxxer-SHA256SUMS-" + [Guid]::NewGuid().ToString("N"))
     $expected = @{}
     try {
@@ -375,12 +375,16 @@ function Install-BadgeMaxxer {
             if ($expected.Count -eq 0) { throw "SHA256SUMS of release $Ref is missing or unreadable. Check that the tag exists on $Releases and that github.com is reachable." }
         }
     } catch {
-        Write-Bad "Could not load release checksums, nothing was installed: $($_.Exception.Message)"
+        Write-Bad "Could not resolve or verify the source, nothing was installed: $($_.Exception.Message)"
         return
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $sumsTemp
     }
-    Write-Ok "Release $Ref, checksums loaded"
+    if ($script:UseGitTreeHashes) {
+        Write-Ok "Fork source pinned to commit $($script:SourceCommitSha.Substring(0, 12))"
+    } else {
+        Write-Ok "Release $Ref, SHA256SUMS loaded"
+    }
 
     Write-Section 2 "Checking Python"
     $py = Find-Python
