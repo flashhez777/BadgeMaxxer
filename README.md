@@ -4,12 +4,12 @@
 
 # BadgeMaxxer
 
-**Discord utilities with a separate, official bot runtime.**
+**Discord utilities with a standalone local dependency installer.**
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.9%2B-EDCB40?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a1a" alt="Python 3.9+" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-EDCB40?style=for-the-badge&labelColor=1a1a1a" alt="Windows | Linux | macOS | Android" />
-  <img src="https://img.shields.io/badge/dependencies-Python%20%7C%20Node.js%20%7C%20FFmpeg-C9A40E?style=for-the-badge&labelColor=1a1a1a" alt="Python | Node.js | FFmpeg" />
+  <img src="https://img.shields.io/badge/dependencies-Python%20%7C%20Node.js-C9A40E?style=for-the-badge&labelColor=1a1a1a" alt="Python | Node.js" />
   <a href="https://github.com/ItzMeShadow999/BadgeMaxxer/stargazers">
     <img src="https://img.shields.io/github/stars/ItzMeShadow999/BadgeMaxxer?style=for-the-badge&logo=github&logoColor=white&color=EDCB40&labelColor=1a1a1a" alt="GitHub stars" />
   </a>
@@ -20,7 +20,6 @@
   <img src="https://img.shields.io/badge/Game%20Time-Supported-EDCB40?style=flat-square&labelColor=1a1a1a" alt="Game Time" />
   <img src="https://github.com/mezotv/discord-badges/raw/main/assets/game-variety/universalist.svg" alt="Game Variety icon" height="20" />
   <img src="https://img.shields.io/badge/Game%20Variety-Supported-EDCB40?style=flat-square&labelColor=1a1a1a" alt="Game Variety" />
-  <img src="https://img.shields.io/badge/Official%20Bot-Available-EDCB40?style=flat-square&labelColor=1a1a1a" alt="Official Discord Bot" />
 <a href="https://discord.gg/DTEBqvv9fb">
   <img src="https://img.shields.io/discord/1573044682051551262?label=BadgeMaxxer%20Inc.&style=flat-square&logo=discord&logoColor=white&color=EDCB40&labelColor=1a1a1a" alt="BadgeMaxxer Inc. Discord" />
 </a>
@@ -33,7 +32,7 @@
 
 ## What it does
 
-BadgeMaxxer is a terminal-based Discord utility. The former user-account Go Live streamer and alt-account Watcher are retired; supported bot interactions now use an official Discord application:
+BadgeMaxxer is a terminal-based Discord utility. The former user-account Go Live streamer and alt-account Watcher are retired in this fork:
 
 | Badge | Status | How |
 |---|---|---|
@@ -41,11 +40,11 @@ BadgeMaxxer is a terminal-based Discord utility. The former user-account Go Live
 | Game Variety | Supported | Short sessions across the whole catalog of games Discord detects. |
 | Go Live Streaming | Retired | The legacy user-account streamer has been disabled. |
 
-The official bot uses a bot token and application commands. It does not automate a normal user account, send user activity telemetry, start Go Live screen sharing, or change user badge progress.
+This fork does not include a Discord bot runtime. Its standalone dependency installer only provisions local Python, Node.js/npm and FFmpeg tools.
 
 ## Disclaimer
 
-The remaining legacy Game Time features use a normal user-account token and generated activity telemetry, which may violate Discord's Terms of Service and can result in account action. The official bot runtime uses a separate bot token and does not perform those actions. This project is not affiliated with Discord.
+The remaining legacy Game Time features use a normal user-account token and generated activity telemetry, which may violate Discord's Terms of Service and can result in account action. The retired Go Live streamer and Watcher are not launched by this fork. This project is not affiliated with Discord.
 
 ## Install
 
@@ -89,11 +88,11 @@ In Termux, run the same command:
 curl -fsSL https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.sh | sh
 ```
 
-A phone often breaks a long line when you copy it. The [Android guide](docs/android.md#install) has the same command in short lines, and the extra steps for Streaming, which needs proot-distro Debian.
+A phone often breaks a long line when you copy it. The [Android guide](docs/android.md#install) has the same command in short lines.
 
 ### Server mode (Linux)
 
-On a Linux server or VPS, the legacy Go Live streamer is retired. Use [the official bot](Bot/README.md) for supported bot commands.
+On a Linux server or VPS, the legacy Go Live streamer is retired. The server wrapper remains for its separate scheduled Game Time functions.
 
 ```sh
 curl -fsSL https://github.com/ItzMeShadow999/BadgeMaxxer/releases/latest/download/install.sh | sh -s -- --server
@@ -103,7 +102,7 @@ After the first setup, log out and back in once (over SSH: `exit`, then ssh in a
 
 ### First start
 
-The install command starts BadgeMaxxer right away. The remaining legacy Game Time utilities may request existing account credentials. The separate official bot uses its own bot token set in environment variables.
+The install command starts BadgeMaxxer right away. The remaining Game Time utilities may request existing account credentials.
 
 Step by step: [Windows](docs/windows.md#first-start), [Linux](docs/linux.md#first-start), [macOS](docs/macos.md#first-start), [Android](docs/android.md#first-start)
 
@@ -135,7 +134,6 @@ Close BadgeMaxxer before updating. The installer replaces program files and pres
 - [Linux](docs/linux.md): [Install](docs/linux.md#install) · [First start](docs/linux.md#first-start) · [Start again](docs/linux.md#start-badgemaxxer-again) · [Update](docs/linux.md#update) · [Game Time](docs/linux.md#game-time) · [Uninstall](docs/linux.md#uninstall) · [Problems](docs/linux.md#problems)
 - [macOS](docs/macos.md): [Install](docs/macos.md#install) · [First start](docs/macos.md#first-start) · [Start again](docs/macos.md#start-badgemaxxer-again) · [Update](docs/macos.md#update) · [Game Time](docs/macos.md#game-time) · [Uninstall](docs/macos.md#uninstall) · [Problems](docs/macos.md#problems)
 - [Android (Termux)](docs/android.md): [Install](docs/android.md#install) · [First start](docs/android.md#first-start) · [Start again](docs/android.md#start-badgemaxxer-again) · [Update](docs/android.md#update) · [Game Time](docs/android.md#game-time) · [Uninstall](docs/android.md#uninstall) · [Problems](docs/android.md#problems)
-- [Official Discord bot](Bot/README.md): bot setup, automatic dependency installation and supported commands
 - [Server mode (Linux)](docs/server.md): [Install](docs/server.md#install) · [Commands](docs/server.md#commands) · [Several accounts](docs/server.md#several-accounts) · [Update](docs/server.md#update) · [Uninstall](docs/server.md#uninstall) · [Problems](docs/server.md#problems)
 - [Troubleshooting](docs/troubleshooting.md): error messages, what they mean and how to fix them
 
@@ -145,7 +143,7 @@ Close BadgeMaxxer before updating. The installer replaces program files and pres
 - **Game Variety**: the whole detectable catalog, short sessions. Defaults to all titles for 1h each, titles not sent before go first.
 - **Legacy Streaming and Watcher**: retired. Their normal-user account automation entry points are blocked.
 - **Level up all**: runs Game Variety only; the former Streaming step is disabled.
-- **Official Discord Bot**: `Bot/launch.py` installs its runtime and runs `/ping` and `/about` through a bot account. See [Bot setup](Bot/README.md).
+- **Runtime tool installer**: `python lib/auto_install.py --install-runtime-tools` quietly provisions the local Node.js/npm and FFmpeg toolchain. It does not install or launch a Discord bot.
 - **Inspect Discord Profile & Badges**: lists the badges on your profile and your progress on the level badges.
 - **Tray icon (Linux desktops)**: while the main menu runs, an icon shows the current application state, with **Quit BadgeMaxxer** in its menu. Set `BADGEMAXXER_NO_TRAY=1` to turn it off ([details](docs/linux.md#tray-icon)).
 - **Server mode (Linux)**: the streamer runs 24/7 on a server or VPS, see [Server mode](#server-mode-linux).
@@ -161,7 +159,7 @@ Move with the arrow keys (or k and j), Enter selects, Esc or q goes back (in the
 | Game Variety | Short sessions across many games |
 | Streaming | Retired legacy user-account feature |
 | Start Watcher | Retired legacy user-account feature |
-| Inspect Discord Profile & Badges | Existing profile inspector; not part of the official bot runtime |
+| Inspect Discord Profile & Badges | Existing profile inspector |
 | Manage Accounts > Switch Account | Use another saved account |
 | Manage Accounts > Add Another Account | Log in with another Discord account and save it |
 | Manage Accounts > Forget Account | Removes a saved account with its stored token and its Mobile Stand-ins progress |
@@ -220,38 +218,39 @@ Runs the chosen games on the Discord desktop app of the same computer, the same 
 
 The Discord desktop app has to run on that computer, logged in to the account you level. BadgeMaxxer starts it when it is closed. On Linux, start BadgeMaxxer without `sudo`, because Discord only sees the games of its own user. Stand-ins do not work on a phone (Termux), use the Endpoint run there.
 
-## Official Discord bot
+## Retired integrations
 
-The supported Discord integration is a separate application in `Bot/`. It authenticates with a bot token and uses Discord's official Gateway and application-command APIs. It provides `/ping` and `/about`.
-
-The former user-account Go Live streamer and alt-account Watcher are retired and blocked in the main menu. Discord's public bot APIs do not provide the desktop client Go Live screen-sharing workflow or user-account badge progression.
-
-Start with [Bot/README.md](Bot/README.md). The launcher silently installs its Python requirements, Node.js 24.24.0, FFmpeg 9.1 Essentials and the pinned npm dependency. On Windows, downloads, caches and logs stay under `%TEMP%\BadgeMaxxer\official-bot`; portable tools persist under `%LOCALAPPDATA%\BadgeMaxxer\tools`. It updates the current process PATH and the current user's PATH without machine-wide changes.
+The legacy user-account Go Live streamer and alt-account Watcher are disabled in this fork. No Discord bot runtime, Discord.js client, bot token handling, or bot application-command service is included.
 
 ## Requirements
 
-- Windows, Linux or macOS for the official bot runtime.
-- Python 3.9 or newer. The bootstrap uses the Python standard library and installs `truststore` on Python 3.10 or newer.
-- Node.js 24.17 or newer. The official bot launcher provisions Node.js 24.24.0 and `discord.js` 14.28.1 automatically.
-- FFmpeg 9.1 Essentials is installed as a separate media utility by default. It is not used to start a Discord Go Live screen share. Set `BADGEMAXXER_SKIP_FFMPEG=1` to skip it.
+- Python 3.9 or newer.
+- Node.js 22 or newer for Game Time Mobile Stand-ins.
+- FFmpeg is an optional local media utility; it is not used by the retired Go Live streamer.
 
-## What the installers do
+## Local runtime tools
 
-The repository installers download the project files and verify them against the release's `SHA256SUMS`. They install core Python requirements when needed and preserve `session.json`.
+The standalone installer in `lib/auto_install.py` can quietly provision Node.js 24.24.0, npm and FFmpeg 9.1 Essentials:
 
-The separate official bot launcher performs dependency setup when started:
+Windows (PowerShell):
 
-- Python requirements are installed quietly with pip cache and logs under the temporary workspace.
-- On Windows, Node.js 24.24.0 and FFmpeg 9.1 Essentials are downloaded into `%TEMP%`, verified against pinned SHA-256 digests, and installed per-user under `%LOCALAPPDATA%\BadgeMaxxer\tools`.
-- npm cache, pip cache, and install/runtime logs stay under `%TEMP%\BadgeMaxxer\official-bot`.
-- The current process PATH and the current user's Windows PATH are updated; no machine-wide PATH changes or administrator elevation are used.
-- Linux/macOS use the existing system package-manager integration. System package managers may require authorization.
+```powershell
+py -3 "$env:USERPROFILE\BadgeMaxxer\lib\auto_install.py" --install-runtime-tools
+```
+
+Linux/macOS:
+
+```sh
+python3 ~/BadgeMaxxer/lib/auto_install.py --install-runtime-tools
+```
+
+The Python requirements are read from `requirements.txt`. On Windows, Node.js and FFmpeg archives are SHA-256 verified before extraction and installed per-user under `%LOCALAPPDATA%\BadgeMaxxer\tools`. PATH is updated for the current process and the current user. Downloads, pip cache and logs stay under `%TEMP%\BadgeMaxxer\runtime-tools`. No machine-wide PATH change or UAC elevation is used. On Linux/macOS, the existing package-manager integration is used; administrator authorization may be requested. Arch Linux is not automatically upgraded.
+
+To install Node.js without FFmpeg, add `--skip-ffmpeg`.
 
 ## Verified installs
 
-The installers verify each downloaded project file against the release's `SHA256SUMS` before replacing it. A checksum mismatch aborts installation. The official Node.js and FFmpeg archives are independently SHA-256 verified before extraction.
-
-To pin an exact release version, set `BADGEMAXXER_TAG` before running the installer. Your local `session.json` is never overwritten.
+The repository installers verify each downloaded project file against the release's `SHA256SUMS` before replacing it. The standalone Node.js and FFmpeg tool archives are independently SHA-256 verified before extraction.
 
 ## Files
 
@@ -262,7 +261,7 @@ Installed:
 | `BadgeMaxxer.py` | The main tool and menu |
 | `lib/secret_store.py` | Keeps tokens out of plaintext: Windows DPAPI, Linux desktop keyring, and the masked token prompt. The `lib/` folder must sit next to `BadgeMaxxer.py` |
 | `lib/tray.py`, `lib/icon.png` | Linux only: the tray icon of the main menu and of the server mode |
-| `lib/auto_install.py` | Quiet, temporary-cache bootstrap for the separate official bot runtime |
+| `lib/auto_install.py` | Standalone, quiet Node.js/npm and FFmpeg toolchain installer; caches and logs under the system temp folder |
 | `GameTime/GameTime.py` | Game Time menu, Endpoint run and daily task. Also runs on its own with `--run`, `--install`, `--remove` and `--status` |
 | `GameTime/StandIns.py` | Game Time Stand-ins: real games on the Discord desktop app |
 | `GameTime/StandInsTermux.js` | Game Time Mobile Stand-ins (Node.js 22 or newer), started from the Game Time menu |
@@ -270,15 +269,11 @@ Installed:
 | `Streamer/Streamer.js` | Retired legacy streamer entry point; exits with a migration notice |
 | `Streamer/package.json` | Empty compatibility manifest for the retired streamer entry point |
 | `Bot/launch.py` | Quietly installs the official bot runtime and launches the bot |
-| `Bot/launch.py` | Quietly installs the official bot runtime and launches the bot |
-| `Bot/bot.mjs` | Official Discord bot with `/ping` and `/about` application commands |
-| `Bot/package.json` | Pinned official bot Node.js dependency |
-| `Bot/README.md` | Official bot setup and dependency documentation |
 | `Bot/README.md` | Official bot setup and dependency documentation |
 | `Server/server.py` | Legacy Linux server wrapper; the retired Go Live streamer no longer starts |
 | `requirements.txt` | Core Python dependency: `truststore` on Python 3.10 or newer |
 
-The official bot has its own setup guide: [Bot/README.md](Bot/README.md).
+
 
 Created while it runs:
 
@@ -299,14 +294,14 @@ Everything in this table is in `.gitignore`. Some of these files hold tokens: ne
 
 ## Notes
 
-- `session.json` stores credentials required by existing application features, protected using Windows DPAPI or the configured Linux keyring. The separate official bot uses `BADGEMAXXER_BOT_TOKEN` from the process environment and never persists it.
+- `session.json` stores credentials required by existing application features, protected using Windows DPAPI or the configured Linux keyring. The standalone runtime installer does not read or store Discord credentials.
 - The GitHub login is only used to check your star and follow, and requests no scopes (public read only). To revoke it, remove the app under GitHub Settings > Applications.
 - While BadgeMaxxer runs, the Discord desktop app on the same computer shows what it is doing in your Discord status (Rich Presence), but only when that app is logged into the same account as BadgeMaxxer. Otherwise BadgeMaxxer leaves your status alone.
 - `CERTIFICATE_VERIFY_FAILED` on Windows: open https://github.com once in your browser so Windows downloads the missing root certificate, run the installer again to get `truststore`, or turn off HTTPS scanning in your antivirus.
 
 ## Maintainer notes
 
- - The release workflow checks that the Windows and Unix installer file lists match the checksum manifest, including the official bot runtime files.
+- The release workflow checks that the Windows and Unix installer file lists match the checksum manifest.
 
 ## Contributors
 
