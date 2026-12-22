@@ -48,6 +48,25 @@ try {
     $githubOnly = Join-Path $root "github-only.json"
     Set-Content -LiteralPath $githubOnly -Value '{"github_user":"saved-user","github_token":"dpapi1:saved-github"}' -Encoding UTF8
     Assert-True (Test-SessionStateFile $githubOnly) "GitHub-only saved session was not recognized"
+    $githubOnlyDir = Join-Path $root "github-only-migrated"
+    New-Item -ItemType Directory -Force -Path $githubOnlyDir | Out-Null
+    $githubOnlyCopy = Preserve-SessionState -InstallDirectory $githubOnlyDir -CandidatePaths @($githubOnly)
+    Assert-True (Test-SessionStateFile $githubOnlyCopy) "GitHub-only authorization was not migrated"
+
+    # Running the installer from a checkout updates that checkout, not a second hidden install.
+    $localCheckout = Join-Path $root "local-checkout"
+    New-Item -ItemType Directory -Force -Path $localCheckout | Out-Null
+    Set-Content -LiteralPath (Join-Path $localCheckout "BadgeMaxxer.py") -Value "# checkout marker"
+    $previousLocation = Get-Location
+    $previousDir = $env:BADGEMAXXER_DIR
+    $env:BADGEMAXXER_DIR = $null
+    try {
+        Push-Location $localCheckout
+        Assert-Equal (Resolve-InstallDirectory) ([IO.Path]::GetFullPath($localCheckout)) "Local checkout directory was not selected"
+    } finally {
+        Pop-Location
+        $env:BADGEMAXXER_DIR = $previousDir
+    }
 
     $badDir = Join-Path $root "bad"
     $badSource = Join-Path $root "broken-session.json"
