@@ -71,7 +71,9 @@ jobs:
           for f in $(comm -23 <(printf '%s\n' "$code") <(printf '%s\n' "$sh_files")); do
             echo "::error::$f is tracked Python/JavaScript code but missing from the installer lists."
             exit 1
-          done  windows-runtime-tools:
+          done
+
+  windows-runtime-tools:
     name: Windows silent Node.js and FFmpeg toolchain
     runs-on: windows-latest
     steps:
