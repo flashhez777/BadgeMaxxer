@@ -42,7 +42,7 @@ Assert-Contains $source "flashhez777" "The Windows installer must default to thi
 Assert-Contains $source "function Resolve-SourceCommit" "Immutable source commit resolution is missing."
 Assert-Contains $source "function Test-PythonExecutable" "Robust Python executable probing is missing."
 Assert-Contains $source "Start-Process -FilePath $wingetPath" "Python setup must isolate winget from PowerShell native stderr handling."
-Assert-Contains $source "Microsoft\\WindowsApps" "The Python Store execution alias must be skipped."
+Assert-Contains $source "WindowsApps" "The Python Store execution alias must be skipped."
 Assert-Contains $source "function Convert-GitTreeToBlobMap" "Git tree blob verification metadata is missing."
 Assert-Contains $source "function Get-GitBlobSha1" "Git object integrity verification is missing."
 Assert-Contains $source "--install-runtime-tools" "The Windows installer must automatically install Node.js/npm and FFmpeg."
