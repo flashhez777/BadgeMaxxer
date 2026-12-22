@@ -162,7 +162,7 @@ If Discord rejects the token here (`Discord rejected the account token (HTTP 401
 | Game Variety | [Game Variety](#game-variety) |
 | Streaming | [Streaming](#streaming) |
 | Start Watcher | [Watcher](#watcher) |
-| Inspect Discord Profile & Badges | Shows the account's name, ID and badges |
+| Inspect Discord Profile | Shows the account's name and ID using official OAuth2 `identify` authorization (requires a configured Discord application) |
 | Manage Accounts > Switch Account | Use another saved account |
 | Manage Accounts > Add Another Account | Log in with another Discord account and save it |
 | Manage Accounts > Forget Account | Remove a saved account with its stored token and its Mobile Stand-ins progress (`No, keep it` is preselected). An account the [server mode](server.md#several-accounts) streams with has to be removed there first |
