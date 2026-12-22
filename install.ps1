@@ -88,7 +88,7 @@ function Invoke-GitHubJson([string]$Url) {
     $reader = $null
     try {
         $response = $request.GetResponse()
-        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+        $reader = [System.IO.StreamReader]::new($response.GetResponseStream())
         $json = $reader.ReadToEnd()
         return (ConvertFrom-Json -InputObject $json)
     }
@@ -171,7 +171,7 @@ function Get-TotalDownloadSize($FilesToCheck, $Sizes) {
 function Get-GitBlobSha1([string]$Path) {
     $bytes = [IO.File]::ReadAllBytes($Path)
     $header = [Text.Encoding]::ASCII.GetBytes(("blob $($bytes.Length)" + [char]0))
-    $stream = New-Object System.IO.MemoryStream
+    $stream = [System.IO.MemoryStream]::new()
     $sha1 = [Security.Cryptography.SHA1]::Create()
     try {
         $stream.Write($header, 0, $header.Length)
