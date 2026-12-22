@@ -2173,25 +2173,28 @@ def authorize_discord_profile(terminal, client_id: str, redirect_uri: str) -> di
             query = urllib.parse.parse_qs(request_url.query)
             message = "Authorization failed. Return to BadgeMaxxer and try again."
             status = 400
+            finish_flow = False
             if request_url.path == callback_path:
                 returned_state = (query.get("state") or [""])[0]
                 issuer = (query.get("iss") or [""])[0]
                 error = (query.get("error") or [""])[0]
                 code = (query.get("code") or [""])[0]
                 if not secrets.compare_digest(returned_state, state):
-                    result["error"] = "Discord OAuth2 state validation failed; authorization was not accepted."
+                    message = "This callback did not match the active authorization request. Return to Discord and try again."
                 elif issuer != "https://discord.com":
                     result["error"] = "Discord OAuth2 issuer validation failed; authorization was not accepted."
+                    finish_flow = True
                 elif error:
                     result["error"] = f"Discord authorization was not completed ({error})."
+                    finish_flow = True
                 elif code:
                     result["code"] = code
                     message = "Authorization completed. You can close this browser tab and return to BadgeMaxxer."
                     status = 200
+                    finish_flow = True
                 else:
                     result["error"] = "Discord returned no authorization code."
-            else:
-                result["error"] = "Unexpected OAuth2 callback path."
+                    finish_flow = True
             body = message.encode("utf-8")
             self.send_response(status)
             self.send_header("content-type", "text/plain; charset=utf-8")
@@ -2199,7 +2202,8 @@ def authorize_discord_profile(terminal, client_id: str, redirect_uri: str) -> di
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-            completed.set()
+            if finish_flow:
+                completed.set()
 
     try:
         server = http.server.ThreadingHTTPServer((parsed.hostname, parsed.port), CallbackHandler)
