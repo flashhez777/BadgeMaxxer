@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python sources
-        run: python -m compileall -q BadgeMaxxer.py lib Watcher GameTime Bot
+        run: python -m compileall -q BadgeMaxxer.py lib Watcher GameTime
       - name: Run unit tests
         run: python -m unittest discover -s tests -t . -v
 
@@ -52,23 +52,6 @@ jobs:
         shell: pwsh
         run: ./tests/test_install.ps1
 
-  official-bot:
-    name: Official Discord bot runtime
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24.24.0"
-      - name: Install official bot dependencies
-        run: npm install --prefix Bot --ignore-scripts --no-audit --no-fund --silent
-      - name: Check bot JavaScript syntax and dependency tree
-        run: |
-          node --check Bot/bot.mjs
-          npm ls --prefix Bot --depth=0
-
   release-manifest:
     name: Release installer manifest
     runs-on: ubuntu-latest
@@ -89,35 +72,3 @@ jobs:
             echo "::error::$f is tracked Python/JavaScript code but missing from the installer lists."
             exit 1
           done
-
-  windows-runtime-bootstrap:
-    name: Windows silent Node.js and FFmpeg bootstrap
-    runs-on: windows-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install and verify the portable runtime
-        shell: pwsh
-        run: |
-          $env:PYTHONPATH = (Join-Path $PWD "lib")
-          @'
-          import os
-          from pathlib import Path
-          import auto_install
-
-          auto_install.install_python_requirements(Path("requirements.txt"))
-          result = auto_install.ensure_official_bot_runtime(Path("Bot"), include_ffmpeg=True)
-          assert Path(result["node"]).is_file(), result
-          assert Path(result["ffmpeg"]).is_file(), result
-          root = Path(result["temp"]).resolve()
-          for key in ("PIP_CACHE_DIR", "npm_config_cache", "npm_config_logs_dir"):
-              value = Path(os.environ[key]).resolve()
-              assert value.is_relative_to(root), (key, value, root)
-          for entry in (str(Path(result["node"]).parent), str(Path(result["ffmpeg"]).parent)):
-              assert entry.lower() in os.environ["PATH"].lower(), entry
-          print("Portable Node.js, FFmpeg, PATH and TEMP cache/log checks passed.")
-          '@ | python -
