@@ -1,9 +1,9 @@
-"""Installs the system programs the BadgeMaxxer streamer needs (Node.js, npm, ffmpeg).
+"""Install/check local Python, Node.js/npm and FFmpeg tooling.
 
-Used by BadgeMaxxer.py right before the streamer starts. Only installs what is missing, asks for
-admin/root through the normal OS prompt (UAC on Windows, sudo/pkexec on Linux), and refreshes PATH
-afterwards so the streamer can be launched in the same run without restarting the terminal.
+The standalone toolchain command is independent of Discord authentication and
+does not start any Discord client, bot, streamer, or user-account activity.
 """
+
 from __future__ import annotations
 
 import os
@@ -480,7 +480,7 @@ def runtime_temp_paths(temp_root: str | os.PathLike | None = None) -> dict[str, 
 def prepare_runtime_temp_environment(
     temp_root: str | os.PathLike | None = None,
 ) -> dict[str, Path]:
-    """Create temp-only working folders and direct pip/npm temp data to them."""
+    """Create temporary download/cache/log folders and direct pip temp data to them."""
     import tempfile as _tempfile
 
     paths = runtime_temp_paths(temp_root)
@@ -905,6 +905,10 @@ def ensure_runtime_tools(
         if ffmpeg_exe is not None:
             os.environ["FFMPEG_PATH"] = str(ffmpeg_exe)
         _persist_windows_runtime_path(path_entries, ffmpeg_exe)
+        npm_executable = shutil.which("npm")
+        if not npm_executable:
+            raise RuntimeError("The bundled npm command was not found on PATH after Node.js installation.")
+        npm_cli = Path(npm_executable)
 
     else:
         if shutil.which("pacman"):
