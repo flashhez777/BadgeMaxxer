@@ -7,32 +7,169 @@ $Dir = if (-not [string]::IsNullOrWhiteSpace($env:BADGEMAXXER_DIR)) { [IO.Path]:
 $Files = @("BadgeMaxxer.py", "requirements.txt", "lib/secret_store.py", "lib/auto_install.py", "lib/tray.py", "lib/icon.png", "Watcher/stream_watcher.py", "Watcher/watcher_voice.py", "Watcher/watcher_common.py", "Streamer/Streamer.js", "Streamer/package.json", "GameTime/GameTime.py", "GameTime/StandIns.py", "GameTime/StandInsTermux.js", "Server/server.py")
 $TotalSteps = 5
 
+$script:Pending = $false
+$script:BarTop = 0
+
+function Clear-Progress {
+    if ($script:Pending) {
+        try {
+            $width = [Math]::Max(10, $Host.UI.RawUI.WindowSize.Width - 1)
+            [Console]::SetCursorPosition(0, $script:BarTop)
+            Write-Host (" " * $width) -NoNewline
+            [Console]::SetCursorPosition(0, $script:BarTop + 1)
+            Write-Host (" " * $width) -NoNewline
+            [Console]::SetCursorPosition(0, $script:BarTop)
+        }
+        catch {
+            # Console resizing and redirected output must never stop installation.
+        }
+        $script:Pending = $false
+    }
+}
 function Write-Step([string]$Text) {
-    Write-Host "  ..  $Text" -ForegroundColor Yellow
+    Clear-Progress
+    Write-Host "  .." -NoNewline -ForegroundColor DarkGray
+    Write-Host "  $Text" -ForegroundColor Yellow
 }
 function Write-Ok([string]$Text) {
-    Write-Host "  ok  $Text" -ForegroundColor Green
+    Clear-Progress
+    Write-Host "  ok" -NoNewline -ForegroundColor Green
+    Write-Host "  $Text" -ForegroundColor Green
 }
 function Write-Bad([string]$Text) {
-    Write-Host "  !!  $Text" -ForegroundColor Red
+    Clear-Progress
+    Write-Host "  !!" -NoNewline -ForegroundColor Red
+    Write-Host "  $Text" -ForegroundColor Red
 }
 function Write-Info([string]$Text) {
+    Clear-Progress
     Write-Host "      $Text" -ForegroundColor DarkGray
 }
-function Write-Section([int]$Number, [string]$Title) {
-    Write-Host ""
-    Write-Host "  [$Number/$TotalSteps] $Title" -ForegroundColor Yellow
+function Write-Rule {
+    Write-Host "  --------------------------------------------" -ForegroundColor Yellow
 }
 function Write-Header {
     Write-Host ""
-    Write-Host "  --------------------------------------------" -ForegroundColor Yellow
+    Write-Rule
     Write-Host "  BadgeMaxxer installer" -ForegroundColor Yellow
-    Write-Host "  --------------------------------------------" -ForegroundColor Yellow
+    Write-Rule
+}
+function Write-Section([int]$Number, [string]$Title) {
+    Clear-Progress
+    Write-Host ""
+    Write-Host "  [$Number/$TotalSteps] " -NoNewline -ForegroundColor Yellow
+    Write-Host $Title -ForegroundColor White
+}
+function Write-FileOk([int]$Index, [int]$Count, [string]$Name, [string]$Hash) {
+    Clear-Progress
+    Write-Host "  ok" -NoNewline -ForegroundColor Green
+    Write-Host ("  {0,2}/{1}  " -f $Index, $Count) -NoNewline -ForegroundColor DarkGray
+    Write-Host ("{0,-28} " -f $Name) -NoNewline
+    Write-Host "git $Hash..." -ForegroundColor DarkGray
+}
+
+$script:Utf = $true
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { $script:Utf = $false }
+if ($script:Utf) {
+    $script:Frames = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F) | ForEach-Object { [string][char]$_ }
+    $script:Fill = [string][char]0x2588
+    $script:Empty = [string][char]0x2591
+}
+else {
+    $script:Frames = @("|", "/", "-", "\")
+    $script:Fill = "#"
+    $script:Empty = "-"
+}
+$script:Frame = 0
+
+function Test-Interactive {
+    try { return ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected) }
+    catch { return $false }
+}
+function Set-Cursor([bool]$Visible) {
+    try { [Console]::CursorVisible = $Visible } catch { }
+}
+function Format-Size([long]$Bytes) {
+    if ($Bytes -lt 1MB) { return ([Math]::Round($Bytes / 1KB)).ToString("0", [Globalization.CultureInfo]::InvariantCulture) + " KB" }
+    return ($Bytes / 1MB).ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " MB"
 }
 function Format-Mb([long]$Bytes) {
     return ($Bytes / 1MB).ToString("0.00", [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Write-Bar([long]$Done, [long]$Total, [string]$Name, [int]$Index, [int]$Count) {
+    try {
+        $width = 80
+        try { $width = [Math]::Max(20, $Host.UI.RawUI.WindowSize.Width) } catch { }
+        if ($script:Frames.Count -eq 0) { return }
+        $spin = $script:Frames[$script:Frame % $script:Frames.Count]
+        $script:Frame++
+        if ($Index -gt $Count) { $Index = $Count }
+        if ([string]::IsNullOrWhiteSpace($Name)) { $Name = "files" }
+        $countText = "$Index/$Count"
+        $room = $width - 4 - 9 - 5 - $countText.Length - 1
+        if ($room -lt 1) { $Name = "" }
+        elseif ($Name.Length -gt $room) { $Name = $Name.Substring(0, $room) }
+        $line1 = "Fetching $Name.... $countText"
+
+        if ($Total -gt 0) {
+            $safeDone = [Math]::Min([Math]::Max(0, $Done), $Total)
+            $pct = [int][Math]::Floor($safeDone * 100.0 / $Total)
+            $right = "  " + ("{0,3}%" -f $pct) + "  " + (Format-Size $safeDone) + " / " + (Format-Size $Total)
+        }
+        else {
+            $pct = [Math]::Min(100, [int][Math]::Floor(($Index - 1) * 100.0 / [Math]::Max(1, $Count)))
+            $right = "  " + ("{0,3}%" -f $pct) + "  " + (Format-Size $Done)
+        }
+
+        $barW = [Math]::Max(10, $width - 4 - $right.Length - 2)
+        $filled = [Math]::Min($barW, [Math]::Max(0, [int][Math]::Floor($pct * $barW / 100.0)))
+        $barA = $script:Fill * $filled
+        $barC = $script:Empty * ($barW - $filled)
+        $pad = " " * [Math]::Max(0, $width - 1 - (4 + $line1.Length))
+
+        if ($script:Pending) { [Console]::SetCursorPosition(0, $script:BarTop) }
+        Write-Host "  $spin " -NoNewline -ForegroundColor Yellow
+        Write-Host ($line1 + $pad) -NoNewline
+        if ($script:Pending) { [Console]::SetCursorPosition(0, $script:BarTop + 1) }
+        else { Write-Host "" }
+        Write-Host "    " -NoNewline
+        Write-Host $barA -NoNewline -ForegroundColor Yellow
+        Write-Host $barC -NoNewline -ForegroundColor DarkGray
+        $rowPad = " " * [Math]::Max(0, $width - 1 - (4 + $barW + $right.Length))
+        Write-Host ($right + $rowPad) -NoNewline -ForegroundColor DarkGray
+        $script:BarTop = [Console]::CursorTop - 1
+        $script:Pending = $true
+    }
+    catch {
+        # Progress rendering is cosmetic and must not interrupt a download.
+        $script:Pending = $false
+    }
+}
+
+function Get-RemoteSize([string]$Url) {
+    foreach ($method in @("HEAD", "GET")) {
+        $request = $null
+        $response = $null
+        try {
+            $request = [Net.HttpWebRequest]::Create($Url)
+            $request.Method = $method
+            $request.UserAgent = "BadgeMaxxer-installer"
+            $request.Timeout = 15000
+            $response = $request.GetResponse()
+            $length = [long]$response.ContentLength
+            if ($length -gt 0) { return $length }
+        }
+        catch {
+            # Content-Length is optional; the Git tree remains authoritative.
+        }
+        finally {
+            if ($null -ne $response) { $response.Close() }
+            if ($null -ne $request -and $method -eq "GET") { $request.Abort() }
+        }
+    }
+    return [long]0
+}
 function Test-PythonExecutable {
     param(
         [Parameter(Mandatory = $true)][string]$Exe,
@@ -239,22 +376,98 @@ function Get-TotalDownloadSize($FilesToCheck, $Sizes) {
 }
 
 function Get-GitBlobSha1([string]$Path) {
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $header = [Text.Encoding]::ASCII.GetBytes(("blob $($bytes.Length)" + [char]0))
-    $stream = [System.IO.MemoryStream]::new()
-    $sha1 = [Security.Cryptography.SHA1]::Create()
+    $fileStream = $null
+    $sha1 = $null
     try {
-        $stream.Write($header, 0, $header.Length)
-        $stream.Write($bytes, 0, $bytes.Length)
-        $digest = $sha1.ComputeHash($stream.ToArray())
-        return ([BitConverter]::ToString($digest).Replace("-", "").ToLowerInvariant())
+        $fileStream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $header = [Text.Encoding]::ASCII.GetBytes(("blob " + $fileStream.Length + [char]0))
+        $sha1 = [Security.Cryptography.SHA1]::Create()
+        [void]$sha1.TransformBlock($header, 0, $header.Length, $header, 0)
+        $buffer = New-Object byte[] 65536
+        while (($read = $fileStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            [void]$sha1.TransformBlock($buffer, 0, $read, $buffer, 0)
+        }
+        [void]$sha1.TransformFinalBlock([byte[]]@(), 0, 0)
+        return ([BitConverter]::ToString($sha1.Hash).Replace("-", "").ToLowerInvariant())
     }
     finally {
-        $sha1.Dispose()
-        $stream.Dispose()
+        if ($null -ne $fileStream) { $fileStream.Dispose() }
+        if ($null -ne $sha1) { $sha1.Dispose() }
     }
 }
 
+function Save-SourceFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$ShowProgress,
+        [long]$DoneBefore = 0,
+        [long]$Total = 0,
+        [string]$Name = "file",
+        [int]$Index = 1,
+        [int]$Count = 1
+    )
+
+    $request = $null
+    $response = $null
+    $inputStream = $null
+    $outputStream = $null
+    [long]$written = 0
+    try {
+        $request = [Net.WebRequest]::Create($Url)
+        if ($request -is [Net.HttpWebRequest]) {
+            $request.Method = "GET"
+            $request.UserAgent = "BadgeMaxxer-installer"
+            $request.Timeout = 60000
+            $request.ReadWriteTimeout = 120000
+            $request.KeepAlive = $false
+            $request.AutomaticDecompression = [Net.DecompressionMethods]::GZip -bor [Net.DecompressionMethods]::Deflate
+        }
+
+        if ($ShowProgress) { Write-Bar $DoneBefore $Total $Name $Index $Count }
+        $response = $request.GetResponse()
+        $inputStream = $response.GetResponseStream()
+        if ($null -eq $inputStream) { throw "The source server returned an empty response stream." }
+
+        $parent = Split-Path -Parent $Path
+        if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        }
+        $outputStream = [IO.File]::Open($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+
+        $buffer = New-Object byte[] 65536
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $outputStream.Write($buffer, 0, $read)
+            $written += $read
+            if ($ShowProgress -and $watch.ElapsedMilliseconds -ge 100) {
+                Write-Bar ($DoneBefore + $written) $Total $Name $Index $Count
+                $watch.Restart()
+            }
+        }
+        if ($ShowProgress) { Write-Bar ($DoneBefore + $written) $Total $Name $Index $Count }
+        return [long]$written
+    }
+    finally {
+        if ($null -ne $outputStream) { $outputStream.Dispose() }
+        if ($null -ne $inputStream) { $inputStream.Dispose() }
+        if ($null -ne $response) { $response.Close() }
+        if ($null -ne $request -and $request -is [Net.HttpWebRequest]) { $request.Abort() }
+    }
+}
+
+function Save-WithBar {
+    param(
+        [string]$Url,
+        [string]$Path,
+        [long]$DoneBefore,
+        [long]$Total,
+        [string]$Name,
+        [int]$Index,
+        [int]$Count
+    )
+    return Save-SourceFile -Url $Url -Path $Path -ShowProgress -DoneBefore $DoneBefore -Total $Total -Name $Name -Index $Index -Count $Count
+}
 function Install-BadgeMaxxer {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = "SilentlyContinue"
