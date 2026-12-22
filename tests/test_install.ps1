@@ -37,10 +37,9 @@ function Assert-Equal($actual, $expected, [string]$message) {
     }
 }
 
-# The release contains the core application, requirements file and official bot runtime.
+# The release contains the core application and requirements file. No bot runtime is shipped.
 # The retired fork-only streamer login helper is not distributed.
 Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not distribute the retired user-account streamer login helper."
-Assert-Contains $source "Bot/bot.mjs" "The official bot entry point is missing from the release list."
 Assert-Contains $source "requirements.txt" "The root requirements file is missing from the release list."
 Assert-Contains $source "function Convert-GitTreeToSizeMap" "GitHub tree size parsing is missing."
 Assert-Contains $source "function Get-TotalDownloadSize" "Complete download-size calculation is missing."
@@ -62,7 +61,8 @@ finally {
     }
 }
 
-Assert-Equal $Files.Count 19 "The release installer file list must include the official bot runtime and requirements."
+Assert-Equal $Files.Count 15 "The release installer file list must include the core application and requirements, without a Discord bot runtime."
+Assert-True ($source -notmatch '(?i)Bot/(launch\.py|bot\.mjs|package\.json|README\.md)') "The Windows installer must not ship a Discord bot runtime."
 
 # Tree metadata includes exact byte sizes for blobs and ignores folders.
 $sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024},{"path":"Streamer/Streamer.js","type":"blob","size":2048},{"path":"Streamer","type":"tree"}]}'
