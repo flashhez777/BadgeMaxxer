@@ -408,7 +408,7 @@ To stop the Watcher press Ctrl+C, wait for `Stopped.`, then press Enter. Closing
 
 A second **Start Watcher** while one runs is refused: `The watcher is already running in another window.`
 
-To start the Watcher yourself, replace `YOUR_ACCOUNT_ID` with the ID of the streaming account (main menu > **Inspect Discord Profile & Badges** shows it):
+To start the Watcher yourself, replace `YOUR_ACCOUNT_ID` with the ID of the streaming account (main menu > **Inspect Discord Profile** shows it):
 
 ```powershell
 py -3 "$env:USERPROFILE\BadgeMaxxer\Watcher\stream_watcher.py" YOUR_ACCOUNT_ID
