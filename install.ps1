@@ -510,7 +510,7 @@ function Install-BadgeMaxxer {
     Write-Ok "Python found: $($py.Exe)"
 
     Write-Section 3 "Downloading and verifying fork files"
-    $treeUrl = "https://api.github.com/repos/$Owner/$Repo/git/trees/$commit?recursive=1"
+    $treeUrl = "https://api.github.com/repos/$Owner/$Repo/git/trees/$commit" + "?recursive=1"
     try {
         $treeData = Invoke-GitHubJson -Url $treeUrl
     }
@@ -527,40 +527,104 @@ function Install-BadgeMaxxer {
     if ($missingFiles.Count -gt 0) {
         throw "The selected source commit is missing required files: $($missingFiles -join ', ')."
     }
+
+    # The Git tree supplies expected sizes and immutable blob hashes. When a
+    # size is absent, continue using the blob hash and report transferred MB.
     $totalBytes = Get-TotalDownloadSize -FilesToCheck $Files -Sizes $sizeMap
-    if ($totalBytes -le 0) {
-        throw "GitHub did not provide complete file-size metadata for this source commit."
+    if ($totalBytes -gt 0) {
+        Write-Info "Expected download size: $(Format-Mb $totalBytes) MB"
     }
-    Write-Info "Expected download size: $(Format-Mb $totalBytes) MB"
-
-    foreach ($folder in @("", "Watcher", "lib", "Streamer", "GameTime", "Server")) {
-        $path = if ($folder) { Join-Path $Dir $folder } else { $Dir }
-        New-Item -ItemType Directory -Force -Path $path | Out-Null
+    else {
+        $totalBytes = [long]0
+        Write-Info "Download size unavailable; showing transferred MB."
     }
 
-    $completedBytes = [long]0
+    try {
+        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+        foreach ($file in $Files) {
+            $relative = $file.Replace("/", [IO.Path]::DirectorySeparatorChar)
+            $parent = Split-Path -Parent (Join-Path $Dir $relative)
+            if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        }
+    }
+    catch {
+        throw "Could not prepare the installation folder '$Dir': $($_.Exception.GetBaseException().Message)"
+    }
+
+    $interactive = Test-Interactive
+    [long]$doneBytes = 0
     $index = 0
+    if ($interactive) { Set-Cursor $false }
+
     try {
         foreach ($file in $Files) {
             $index++
             $relative = $file.Replace("/", [IO.Path]::DirectorySeparatorChar)
             $target = Join-Path $Dir $relative
-            $download = "$target.download"
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-
+            $temp = "$target.download"
             $url = "https://raw.githubusercontent.com/$Owner/$Repo/$commit/$file"
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $download -TimeoutSec 120 -ErrorAction Stop
-
-            $actual = Get-GitBlobSha1 -Path $download
-            $expected = $blobMap[$file]
-            if ($actual -ne $expected) {
-                throw "Integrity check failed for $file (expected Git object $expected, received $actual)."
+            $expectedBlob = [string]$blobMap[$file]
+            $expectedSize = [long]0
+            if ($sizeMap.ContainsKey($file)) {
+                $expectedSize = [long]$sizeMap[$file]
             }
 
-            $fileBytes = (Get-Item -LiteralPath $download).Length
-            $completedBytes += $fileBytes
-            Write-Ok ("{0,2}/{1}  {2}  {3} MB" -f $index, $Files.Count, $file, (Format-Mb $fileBytes))
-            Write-Info ("Downloaded {0} MB of {1} MB" -f (Format-Mb $completedBytes), (Format-Mb $totalBytes))
+            $downloaded = $false
+            $lastFailure = "download did not complete"
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+                try {
+                    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+                    if ($interactive) {
+                        $received = Save-WithBar -Url $url -Path $temp -DoneBefore $doneBytes -Total $totalBytes -Name $file -Index $index -Count $Files.Count
+                    }
+                    else {
+                        $received = Save-SourceFile -Url $url -Path $temp
+                    }
+
+                    if (-not (Test-Path -LiteralPath $temp -PathType Leaf)) {
+                        throw "The download did not create its staging file."
+                    }
+
+                    $actualSize = [long](Get-Item -LiteralPath $temp).Length
+                    if ($received -ne $actualSize) {
+                        throw "The streamed byte count did not match the saved file size."
+                    }
+                    if ($expectedSize -gt 0 -and $actualSize -ne $expectedSize) {
+                        throw "download size mismatch (expected $expectedSize bytes, received $actualSize bytes)"
+                    }
+
+                    $actualBlob = Get-GitBlobSha1 -Path $temp
+                    if ($actualBlob -ne $expectedBlob) {
+                        throw "Git blob mismatch (expected $expectedBlob, received $actualBlob)"
+                    }
+
+                    $downloaded = $true
+                    break
+                }
+                catch {
+                    $lastFailure = $_.Exception.GetBaseException().Message
+                    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+                    if ($attempt -lt 3) {
+                        if ($interactive) { Clear-Progress }
+                        Write-Info "$file failed on attempt $attempt/3: $lastFailure. Retrying ..."
+                        Start-Sleep -Seconds $attempt
+                    }
+                }
+            }
+
+            if (-not $downloaded) {
+                throw "Could not install $file after 3 attempts: $lastFailure"
+            }
+
+            $fileBytes = [long](Get-Item -LiteralPath $temp).Length
+            $doneBytes += $fileBytes
+            Write-FileOk $index $Files.Count $file $expectedBlob.Substring(0, 16)
+            if ($interactive) {
+                Write-Bar $doneBytes $totalBytes "" ([Math]::Min($index + 1, $Files.Count)) $Files.Count
+            }
+            else {
+                Write-Info ("Downloaded {0} MB" -f (Format-Mb $doneBytes))
+            }
         }
     }
     catch {
@@ -568,14 +632,28 @@ function Install-BadgeMaxxer {
             $relative = $file.Replace("/", [IO.Path]::DirectorySeparatorChar)
             Remove-Item -LiteralPath ((Join-Path $Dir $relative) + ".download") -Force -ErrorAction SilentlyContinue
         }
-        throw "Could not download or verify a source file: $($_.Exception.GetBaseException().Message)"
+        throw "Step 3 failed: $($_.Exception.GetBaseException().Message)"
+    }
+    finally {
+        if ($interactive) { Set-Cursor $true }
+        Clear-Progress
     }
 
-    foreach ($file in $Files) {
-        $relative = $file.Replace("/", [IO.Path]::DirectorySeparatorChar)
-        $target = Join-Path $Dir $relative
-        Move-Item -LiteralPath "$target.download" -Destination $target -Force
+    try {
+        foreach ($file in $Files) {
+            $relative = $file.Replace("/", [IO.Path]::DirectorySeparatorChar)
+            $target = Join-Path $Dir $relative
+            $temp = "$target.download"
+            if (-not (Test-Path -LiteralPath $temp -PathType Leaf)) {
+                throw "Verified staging file disappeared: $file"
+            }
+            Move-Item -LiteralPath $temp -Destination $target -Force -ErrorAction Stop
+        }
     }
+    catch {
+        throw "All files were downloaded and verified, but could not be placed in '$Dir': $($_.Exception.GetBaseException().Message)"
+    }
+
     Write-Ok "$($Files.Count) fork files installed to $Dir"
     Write-Info "Existing session.json and other local account data are not touched."
 
