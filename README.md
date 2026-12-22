@@ -42,7 +42,7 @@ BadgeMaxxer levels three Discord profile badges from a menu in the terminal:
 | Game Variety | Supported | Short sessions across the whole catalog of games Discord detects. |
 | Go Live Streaming | Supported | A real Go Live in a voice channel, in its own window. Hours count while someone else is in the channel. |
 
-Badge progress usually syncs within 24 to 48 hours. BadgeMaxxer also lists the badges on your profile.
+Badge progress usually syncs within 24 to 48 hours. The profile inspector separately displays basic account identity through Discord OAuth2.
 
 ## Disclaimer
 
@@ -162,7 +162,7 @@ Move with the arrow keys (or k and j), Enter selects, Esc or q goes back (in the
 | Game Variety | Short sessions across many games |
 | Streaming | Settings and start for a headless Go Live in a voice channel |
 | Start Watcher | Opens the Watcher on an alt account in a new window or tab |
-| Inspect Discord Profile & Badges | Shows the badges on your profile |
+| Inspect Discord Profile | Shows basic account identity through official OAuth2 authorization |
 | Manage Accounts > Switch Account | Use another saved account |
 | Manage Accounts > Add Another Account | Log in with another Discord account and save it |
 | Manage Accounts > Forget Account | Removes a saved account with its stored token and its Mobile Stand-ins progress |
