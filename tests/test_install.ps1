@@ -31,37 +31,56 @@ function Assert-True([bool]$condition, [string]$message) {
     }
 }
 
-# Preserve the known-good upstream installer flow.
-foreach ($functionName in @(
-    "Clear-Progress",
-    "Write-Bar",
-    "Get-RemoteSize",
-    "Save-WithBar",
-    "Find-Python",
-    "Resolve-Tag",
-    "Install-BadgeMaxxer"
-)) {
-    Assert-Contains $source "function $functionName" "Upstream installer function '$functionName' is missing."
+function Assert-Equal($actual, $expected, [string]$message) {
+    if ($actual -ne $expected) {
+        throw "$message (expected '$expected', got '$actual')"
+    }
 }
 
-Assert-Contains $source "BADGEMAXXER_OWNER" "Fork owner override is missing."
-Assert-Contains $source "BADGEMAXXER_REPO" "Fork repository override is missing."
-Assert-Contains $source "BADGEMAXXER_DIR" "Install directory override is missing."
-Assert-Contains $source "Streamer/streamer_login.py" "Streamer login runtime file is missing from the installer."
-Assert-Contains $source "SHA256SUMS" "Release checksum verification was removed."
-Assert-Contains $source "Get-FileHash -Algorithm SHA256" "Downloaded files are no longer verified."
+# The selected upstream release contains 14 files. The fork-only helper is not
+# present in the v1.4.3 release tree or its SHA256SUMS manifest.
+Assert-True ($source -notmatch '(?i)Streamer/streamer_login\.py') "The installer must not request the fork-only streamer_login.py from the upstream release."
+Assert-Contains $source "function Convert-GitTreeToSizeMap" "GitHub tree size parsing is missing."
+Assert-Contains $source "function Get-TotalDownloadSize" "Complete download-size calculation is missing."
+Assert-Contains $source "function Get-RemoteSizes" "GitHub release tree size lookup is missing."
+Assert-Contains $source "function Get-MissingReleaseFiles" "Release checksum preflight validation is missing."
+Assert-Contains $source "BADGEMAXXER_TEST_MODE" "Installer test-mode guard is missing."
 
-$filesLine = [regex]::Match($source, '(?m)^\$Files\s*=\s*@\((?<items>[^\r\n]+)\)')
-Assert-True $filesLine.Success "Could not locate the install file list."
-Assert-True ($filesLine.Groups["items"].Value -notmatch '(?i)session\.json') "session.json must never be part of the installer download list."
+# Load functions and installer constants without executing the network installer.
+$previousTestMode = $env:BADGEMAXXER_TEST_MODE
+try {
+    $env:BADGEMAXXER_TEST_MODE = "1"
+    . $installerPath
+}
+finally {
+    if ($null -eq $previousTestMode) {
+        Remove-Item Env:\BADGEMAXXER_TEST_MODE -ErrorAction SilentlyContinue
+    } else {
+        $env:BADGEMAXXER_TEST_MODE = $previousTestMode
+    }
+}
 
-# Existing session files are not moved, overwritten, or deleted by the installer.
+Assert-Equal $Files.Count 14 "The release installer file list must exactly match the upstream release payload."
+
+# Tree metadata includes exact byte sizes for blobs and ignores folders.
+$sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024},{"path":"Streamer/Streamer.js","type":"blob","size":2048},{"path":"Streamer","type":"tree"}]}'
+$sizes = Convert-GitTreeToSizeMap $sampleTree
+Assert-Equal $sizes["BadgeMaxxer.py"] 1024 "Git tree parser returned the wrong Python file size."
+Assert-Equal $sizes["Streamer/Streamer.js"] 2048 "Git tree parser returned the wrong JavaScript file size."
+Assert-True (-not $sizes.ContainsKey("Streamer")) "Git tree parser must not treat a directory as a downloadable file."
+
+$total = Get-TotalDownloadSize -Files @("BadgeMaxxer.py", "Streamer/Streamer.js") -Sizes $sizes
+Assert-Equal $total 3072 "Download-size aggregation is incorrect."
+$incompleteTotal = Get-TotalDownloadSize -Files @("BadgeMaxxer.py", "missing.py") -Sizes $sizes
+Assert-Equal $incompleteTotal 0 "An incomplete size map must not be reported as a complete package size."
+
+# A missing release checksum must be caught before the download loop.
+$expected = @{ "BadgeMaxxer.py" = ("a" * 64) }
+$missing = @(Get-MissingReleaseFiles -Files @("BadgeMaxxer.py", "Streamer/Streamer.js") -Expected $expected)
+Assert-Equal $missing.Count 1 "Checksum preflight did not report the missing release file."
+Assert-Equal $missing[0] "Streamer/Streamer.js" "Checksum preflight reported the wrong missing file."
+
+# Preserve the known session.json data-safety contract.
 Assert-True ($source -notmatch '(?im)^\s*(Remove-Item|Move-Item|Set-Content|Clear-Content)[^\r\n]*session\.json') "Installer must not alter or delete session.json."
 
-# Validate the checksum format accepted by the upstream download flow.
-$sample = ("a" * 64) + "  BadgeMaxxer.py"
-$checksumMatch = [regex]::Match($sample, '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$')
-Assert-True $checksumMatch.Success "SHA256SUMS checksum format no longer matches."
-Assert-True ($checksumMatch.Groups[2].Value -eq "BadgeMaxxer.py") "SHA256SUMS filename parsing is incorrect."
-
-Write-Host "Installer PowerShell parsing and upstream compatibility checks passed." -ForegroundColor Green
+Write-Host "Installer PowerShell parser, release manifest, download-size, and session-safety tests passed." -ForegroundColor Green
