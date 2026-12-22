@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import BadgeMaxxer as app
 
@@ -31,6 +31,16 @@ class SessionRestoreTests(unittest.TestCase):
         self.assertEqual(state.github_user, "saved-github-user")
         self.assertEqual(state.github_token, "saved-github-token")
         self.assertEqual(state.cookie, "saved-cookie")
+
+        # A restored, valid GitHub authorization must be used instead of prompting again.
+        controller = app.ApplicationController.__new__(app.ApplicationController)
+        controller.state = state
+        controller.terminal = MagicMock()
+        with patch.object(app, "check_star", return_value=(True, 204)), \
+                patch.object(app, "check_follow", return_value=(True, "saved-github-user", 204)), \
+                patch.object(app, "github_device_login") as device_login:
+            self.assertTrue(controller._star_gate(quiet=True))
+            device_login.assert_not_called()
 
 
 if __name__ == "__main__":
