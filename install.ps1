@@ -151,7 +151,7 @@ function Preserve-SessionState {
         if (-not (Test-SessionStateFile $source)) { continue }
         try {
             New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
-            Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop
+            Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop | Out-Null
             if (-not (Test-SessionStateFile $target)) { throw "the copied session failed validation" }
             $user = $env:USERNAME
             if (-not [string]::IsNullOrWhiteSpace($user)) {
