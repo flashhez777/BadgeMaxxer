@@ -40,6 +40,9 @@ function Assert-Equal($actual, $expected, [string]$message) {
 # The installer must install the fork's actual source tree, not the upstream release.
 Assert-Contains $source "flashhez777" "The Windows installer must default to this fork."
 Assert-Contains $source "function Resolve-SourceCommit" "Immutable source commit resolution is missing."
+Assert-Contains $source "function Test-PythonExecutable" "Robust Python executable probing is missing."
+Assert-Contains $source "Start-Process -FilePath $wingetPath" "Python setup must isolate winget from PowerShell native stderr handling."
+Assert-Contains $source "Microsoft\\WindowsApps" "The Python Store execution alias must be skipped."
 Assert-Contains $source "function Convert-GitTreeToBlobMap" "Git tree blob verification metadata is missing."
 Assert-Contains $source "function Get-GitBlobSha1" "Git object integrity verification is missing."
 Assert-Contains $source "--install-runtime-tools" "The Windows installer must automatically install Node.js/npm and FFmpeg."
@@ -66,6 +69,19 @@ Assert-Equal $Owner "flashhez777" "The installer owner must default to the fork.
 Assert-Equal $Repo "BadgeMaxxer" "The installer repository must default to the fork."
 Assert-Equal $Files.Count 15 "The installer manifest must include all 15 current fork runtime files."
 Assert-True ($source -notmatch '(?i)Bot/(launch\.py|bot\.mjs|package\.json|README\.md)') "The Windows installer must not ship a Discord bot runtime."
+
+# Python checks must tolerate normal stderr and detect a failed or unavailable executable.
+$fakePythonOk = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-python-ok-" + [Guid]::NewGuid().ToString("N") + ".cmd")
+$fakePythonFail = Join-Path ([IO.Path]::GetTempPath()) ("badgemaxxer-python-fail-" + [Guid]::NewGuid().ToString("N") + ".cmd")
+try {
+    [IO.File]::WriteAllText($fakePythonOk, "@echo off" + [Environment]::NewLine + "exit /b 0" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($fakePythonFail, "@echo off" + [Environment]::NewLine + "echo simulated python error 1>&2" + [Environment]::NewLine + "exit /b 1" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    Assert-True (Test-PythonExecutable -Exe $fakePythonOk -Pre @()) "Python probe must accept a working executable."
+    Assert-True (-not (Test-PythonExecutable -Exe $fakePythonFail -Pre @())) "Python probe must reject a failing executable without terminating the installer."
+}
+finally {
+    Remove-Item -LiteralPath $fakePythonOk, $fakePythonFail -Force -ErrorAction SilentlyContinue
+}
 
 # Git tree metadata includes immutable blob IDs and exact byte sizes, but ignores folders.
 $sampleTree = ConvertFrom-Json '{"tree":[{"path":"BadgeMaxxer.py","type":"blob","size":1024,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"path":"lib/auto_install.py","type":"blob","size":2048,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"path":"lib","type":"tree"}]}'
