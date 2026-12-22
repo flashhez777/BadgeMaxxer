@@ -186,10 +186,10 @@ function Get-MissingReleaseFiles($files, $expected) {
             $missing += [string]$file
         }
     }
-    return ,$missing
+    return $missing
 }
 
-function Get-RemoteSizes($ref, $files) {
+function Get-RemoteSizes($ref, $files, $base) {
     $sizes = @{}
     $response = $null
     $reader = $null
@@ -216,7 +216,7 @@ function Get-RemoteSizes($ref, $files) {
     # Retain the HTTP header probe as a compatibility fallback for partial trees.
     foreach ($file in $files) {
         if (-not $sizes.ContainsKey([string]$file)) {
-            $fallbackSize = Get-RemoteSize "$Base/$file"
+            $fallbackSize = Get-RemoteSize "$base/$file"
             if ($fallbackSize -gt 0) {
                 $sizes[[string]$file] = [long]$fallbackSize
             }
@@ -346,7 +346,7 @@ function Install-BadgeMaxxer {
     $doneBytes = [long]0
     if ($interactive) {
         Write-Step "Measuring download size ..."
-        $sizeMap = Get-RemoteSizes -Ref $Ref -Files $Files
+        $sizeMap = Get-RemoteSizes -Ref $Ref -Files $Files -Base $Base
         $totalBytes = Get-TotalDownloadSize -Files $Files -Sizes $sizeMap
         if ($totalBytes -gt 0) {
             Write-Ok "Download size: $(Format-Mb $totalBytes) MB"
