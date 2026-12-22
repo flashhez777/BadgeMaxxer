@@ -71,4 +71,35 @@ jobs:
           for f in $(comm -23 <(printf '%s\n' "$code") <(printf '%s\n' "$sh_files")); do
             echo "::error::$f is tracked Python/JavaScript code but missing from the installer lists."
             exit 1
-          done
+          done  windows-runtime-tools:
+    name: Windows silent Node.js and FFmpeg toolchain
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and verify the portable toolchain
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = (Join-Path $PWD "lib")
+          @'
+          import os
+          from pathlib import Path
+          import auto_install
+
+          auto_install.install_python_requirements(Path("requirements.txt"))
+          result = auto_install.ensure_runtime_tools(include_ffmpeg=True)
+          assert Path(result["node"]).is_file(), result
+          assert Path(result["npm"]).is_file(), result
+          assert Path(result["ffmpeg"]).is_file(), result
+          root = Path(result["temp"]).resolve()
+          value = Path(os.environ["PIP_CACHE_DIR"]).resolve()
+          assert value.is_relative_to(root), (value, root)
+          for entry in (str(Path(result["node"]).parent), str(Path(result["ffmpeg"]).parent)):
+              assert entry.lower() in os.environ["PATH"].lower(), entry
+          assert os.environ["FFMPEG_PATH"] == result["ffmpeg"]
+          print("Portable Node.js/npm, FFmpeg, PATH and TEMP cache/log checks passed.")
+          '@ | python -
